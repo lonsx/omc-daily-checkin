@@ -96,56 +96,9 @@ jobs:
           OUT="dist/${PLUGIN_ID}.${{ matrix.ext }}"
           if [[ "${{ matrix.use_zig }}" == "true" ]]; then
             if [[ "${{ matrix.goos }}" == "darwin" ]]; then
-              stubs="${RUNNER_TEMP}/darwin-stubs"
-              mkdir -p "${stubs}/usr/lib" \
-                "${stubs}/System/Library/Frameworks/CoreFoundation.framework" \
-                "${stubs}/System/Library/Frameworks/Security.framework"
-              cat > "${stubs}/usr/lib/libresolv.tbd" <<'EOF'
---- !tapi-tbd
-tbd-version:     4
-targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name:    '/usr/lib/libresolv.9.dylib'
-exports:
-  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:         [ _res_9_nclose, _res_9_ninit, _res_9_nsearch ]
-...
-EOF
-              cat > "${stubs}/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd" <<'EOF'
---- !tapi-tbd
-tbd-version:     4
-targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name:    '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
-exports:
-  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:         [ _CFArrayAppendValue, _CFArrayCreateMutable, _CFArrayGetCount,
-                       _CFArrayGetValueAtIndex, _CFDataCreate, _CFDataGetBytePtr,
-                       _CFDataGetLength, _CFDateCreate, _CFDictionaryGetValueIfPresent,
-                       _CFEqual, _CFErrorCopyDescription, _CFErrorGetCode,
-                       _CFNumberGetValue, _CFRelease, _CFStringCreateExternalRepresentation,
-                       _CFStringCreateWithBytes ]
-...
-EOF
-              cat > "${stubs}/System/Library/Frameworks/Security.framework/Security.tbd" <<'EOF'
---- !tapi-tbd
-tbd-version:     4
-targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name:    '/System/Library/Frameworks/Security.framework/Versions/A/Security'
-exports:
-  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:         [ _SecCertificateCopyData, _SecCertificateCreateWithData,
-                       _SecPolicyCreateSSL, _SecTrustCopyCertificateChain,
-                       _SecTrustCreateWithCertificates, _SecTrustEvaluate,
-                       _SecTrustEvaluateWithError, _SecTrustSetVerifyDate ]
-...
-EOF
-              wrapper="${RUNNER_TEMP}/zigcc-${{ matrix.goarch }}-darwin.sh"
-              cat > "${wrapper}" <<EOF
-#!/bin/sh
-exec zig cc -target ${{ matrix.zig_target }} -L"${stubs}/usr/lib" -F"${stubs}/System/Library/Frameworks" -Wl,-headerpad_max_install_names "\$@"
-EOF
-              chmod +x "${wrapper}"
-              export CC="${wrapper}"
-              export CXX="${wrapper}"
+              WRAPPER="$(bash .github/scripts/setup-darwin-zig.sh "${{ matrix.zig_target }}" "${{ matrix.goarch }}")"
+              export CC="${WRAPPER}"
+              export CXX="${WRAPPER}"
             else
               export CC="zig cc -target ${{ matrix.zig_target }}"
               export CXX="zig c++ -target ${{ matrix.zig_target }}"
@@ -156,7 +109,7 @@ EOF
           rm -f "dist/${PLUGIN_ID}.h"
           ARCHIVE="dist/${PLUGIN_ID}_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
           python3 -c "import zipfile; z=zipfile.ZipFile('${ARCHIVE}','w',zipfile.ZIP_DEFLATED); z.write('${OUT}', arcname='${PLUGIN_ID}.${{ matrix.ext }}'); z.close()"
-          sha256sum "${ARCHIVE}" | awk '{print $1 "  " "'"$(basename "${ARCHIVE}")"'"}' > "${ARCHIVE}.sha256"
+          sha256sum "${ARCHIVE}" | awk '{print $1 "  '"$(basename "${ARCHIVE}")"'"}' > "${ARCHIVE}.sha256"
           rm -f "${OUT}"
       - uses: actions/upload-artifact@v4
         with:
@@ -179,7 +132,7 @@ EOF
         run: |
           set -euo pipefail
           cp assets/omc.json "release-assets/${PLUGIN_ID}.omc.json"
-          sha256sum "release-assets/${PLUGIN_ID}.omc.json" | awk '{print $1 "  ${PLUGIN_ID}.omc.json"}' > "release-assets/${PLUGIN_ID}.omc.json.sha256"
+          sha256sum "release-assets/${PLUGIN_ID}.omc.json" | awk '{print $1 "  '"${PLUGIN_ID}"'.omc.json"}' > "release-assets/${PLUGIN_ID}.omc.json.sha256"
           cp assets/omc-doubao-helper.zip "release-assets/omc-doubao-helper.zip"
           sha256sum "release-assets/omc-doubao-helper.zip" | awk '{print $1 "  omc-doubao-helper.zip"}' > "release-assets/omc-doubao-helper.zip.sha256"
           (cd release-assets && sha256sum *.zip *.omc.json > checksums.txt)
