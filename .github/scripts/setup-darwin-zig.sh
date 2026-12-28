@@ -45,7 +45,8 @@ exports:
     symbols:         [ _SecCertificateCopyData, _SecCertificateCreateWithData,
                        _SecPolicyCreateSSL, _SecTrustCopyCertificateChain,
                        _SecTrustCreateWithCertificates, _SecTrustEvaluate,
-                       _SecTrustEvaluateWithError, _SecTrustSetVerifyDate ]
+                       _SecTrustEvaluateWithError, _SecTrustGetCertificateAtIndex,
+                       _SecTrustGetCertificateCount, _SecTrustSetVerifyDate ]
 ...
 EOF
 
