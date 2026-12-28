@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OMC 每日签到中心</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --card2: #263349; --border: #334155;
+    --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --accent-hover: #0ea5e9;
+    --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --info: #a78bfa; --gray: #64748b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --card2: #f1f5f9; --border: #e2e8f0;
+      --text: #0f172a; --muted: #64748b; --accent: #0284c7; --accent-hover: #0369a1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+  }
+  .wrap { max-width: 1220px; margin: 0 auto; padding: 18px 20px 60px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
+  }
+  .title h1 { margin: 0; font-size: 20px; display: flex; align-items: center; gap: 8px; }
+  .title .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
+    padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 500; transition: .15s;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
+  button.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    gap: 10px; margin-bottom: 16px;
+  }
+  .stat {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+  }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .v.ok { color: var(--ok); } .v.warn { color: var(--warn); } .v.err { color: var(--err); } .v.info { color: var(--info); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .tab {
+    padding: 8px 14px; border-radius: 8px; background: var(--card); border: 1px solid var(--border);
+    cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tab .cnt { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: rgba(128,128,128,.22); }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .panel h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .banner {
+    padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; border: 1px solid;
+  }
+  .banner.warn { background: rgba(245,158,11,.12); border-color: rgba(245,158,11,.45); color: #fbbf24; }
+  .banner.info { background: rgba(56,189,248,.1); border-color: rgba(56,189,248,.35); color: var(--accent); }
+  @media (prefers-color-scheme: light) {
+    .banner.warn { color: #b45309; }
+  }
+  .cfg-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px 14px; margin-bottom: 12px; padding: 12px; background: var(--card2); border-radius: 8px;
+  }
+  label.chk { display: flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; user-select: none; }
+  label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input[type=text], input[type=number], input[type=password], select, textarea {
+    width: 100%; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 13px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .b-claimed { background: rgba(34,197,94,.16); color: var(--ok); }
+  .b-already { background: rgba(56,189,248,.16); color: var(--accent); }
+  .b-pending { background: rgba(245,158,11,.18); color: var(--warn); }
+  .b-cooldown { background: rgba(245,158,11,.18); color: var(--warn); }
+  .b-readonly { background: rgba(167,139,250,.18); color: var(--info); }
+  .b-restricted { background: rgba(239,68,68,.2); color: var(--err); }
+  .b-failed { background: rgba(239,68,68,.18); color: var(--err); }
+  .b-skipped { background: rgba(100,116,139,.2); color: var(--muted); }
+  .tag {
+    display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid var(--border); color: var(--muted); margin-left: 4px;
+  }
+  .tag.fmt-omc { border-color: rgba(56,189,248,.4); color: var(--accent); }
+  .tag.fmt-cb { border-color: rgba(245,158,11,.45); color: var(--warn); }
+  .detail-list { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted); }
+  .empty {
+    padding: 26px; text-align: center; color: var(--muted); background: var(--card2); border-radius: 8px;
+  }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; background: var(--card); border: 1px solid var(--accent);
+    color: var(--text); padding: 10px 16px; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,.35);
+    display: none; z-index: 999; max-width: 380px; font-size: 13px;
+  }
+  .exp-warn { color: var(--warn); font-size: 12px; margin-top: 3px; }
+  .tasks-mini { margin-top: 5px; font-size: 12px; color: var(--muted); }
+  .scroll-x { overflow-x: auto; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title" style="display:flex;align-items:center;gap:12px;">
+      <img src="logo.svg" alt="icon" style="width:40px;height:40px;border-radius:10px;flex-shrink:0;" onerror="this.style.display='none'"/>
+      <div>
+        <h1>OMC 每日签到中心 <span class="tag" id="verTag">v0.2.0</span></h1>
+        <div class="sub" id="metaLine">复用 Oh-My-CPA 已登录凭据 · 加载中…</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button onclick="runAction('','',true)" id="btnQuery" title="只读检查全部账号最新签到状态、余额、到期时间与任务列表；不会发送签到/领奖请求，也不会刷新 Token">🔍 仅刷新状态</button>
+      <button class="primary" onclick="runAction('','',false)" id="btnRunAll" title="按各平台配置执行每日签到与领奖流程（豆包默认安全只读，千问办公仅保活监控）">⚡ 立即全部签到</button>
+      <button onclick="saveAllSettings()" id="btnSave">💾 保存配置</button>
+      <button onclick="testNotify()">🔔 测试推送</button>
+    </div>
+  </header>
+
+  <div class="stats" id="statsBar"></div>
+  <div class="tabs" id="tabsBar"></div>
+  <div id="content"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const PAGE_TOKEN = '__OMC_CHECKIN_TOKEN__';
+let STATE = null;
+let ACTIVE_TAB = 'all';
+
+const PLATFORM_META = {
+  workbuddy:  { label: 'WorkBuddy', icon: '🟦', desc: '兼容 OMC WorkBuddy OAuth 与 CodeBuddy Intl 凭据格式 · 国内45项自动化/旅行/盲盒/抽奖/兑换 + 国际版每日签到与活跃' },
+  trae:       { label: 'Trae', icon: '🟩', desc: '先读状态后领取 · 9074 单账号冷却 · 9004/9095 幂等 · 积分包余量与到期提醒' },
+  qoder:      { label: 'Qoder', icon: '🟧', desc: '自动发现每日活动与任务 · Pro 升级活动开关 · 配额监控' },
+  doubaowork: { label: '豆包工作 DoubaoWork', icon: '🟨', desc: '含 710010702 保护锁：默认安全只读查询活动与每日签到状态' },
+  qwenwork:   { label: '千问办公 QwenWork', icon: '🟪', desc: '只读监控账号套餐、积分余额、钱包有效期（无公开 HTTP 签到接口）' },
+};
+
+function toast(msg, err) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = err ? 'var(--err)' : 'var(--accent)';
+  el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = 'none', 3800);
+}
+
+function b64url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function apiGet(url) {
+  const res = await fetch(url, { cache: 'no-store' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error((data.error && data.error.message) || ('HTTP ' + res.status));
+  return data;
+}
+
+async function apiMutate(url) {
+  const sep = url.includes('?') ? '&' : '?';
+  const finalUrl = url + sep + '_t=' + encodeURIComponent(PAGE_TOKEN);
+  const res = await fetch(finalUrl, {
+    cache: 'no-store',
+    headers: { 'X-Omc-Checkin-Token': PAGE_TOKEN }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error((data.error && data.error.message) || ('HTTP ' + res.status));
+  return data;
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function fmtTime(t) {
+  if (!t || t.startsWith('0001-')) return '未执行';
+  const d = new Date(t);
+  if (isNaN(d.getTime())) return t;
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+function statusBadge(st, txt) {
+  const cls = 'b-' + (st || 'pending');
+  return `<span class="badge ${cls}">${esc(txt || st)}</span>`;
+}
+
+function fmtBadge(fmt) {
+  if (fmt === 'codebuddy-intl') return `<span class="tag fmt-cb">CodeBuddy Intl</span>`;
+  if (fmt === 'omc') return `<span class="tag fmt-omc">OMC</span>`;
+  return fmt ? `<span class="tag">${esc(fmt)}</span>` : '';
+}
+
+function getDoubaoBridgeUrl() {
+  const tok = (STATE && STATE.settings && STATE.settings.doubaowork && STATE.settings.doubaowork.bridge_token) || '';
+  const origin = window.location.origin;
+  return `${origin}/v0/resource/plugins/omc-daily-checkin/api/doubao/bridge?token=${tok}`;
+}
+
+async function copyDoubaoBridgeUrl() {
+  const url = getDoubaoBridgeUrl();
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('已复制插件连接地址，请粘贴到浏览器扩展中');
+  } catch (e) {
+    prompt('请手动复制以下连接地址：', url);
+  }
+}
+
+async function loadState() {
+  try {
+    STATE = await apiGet('api/state');
+    render();
+  } catch (e) {
+    toast('加载失败: ' + e.message, true);
+  }
+}
+
+async function runAction(platform, accountId, readOnly) {
+  const btns = document.querySelectorAll('header button, .run-btn');
+  btns.forEach(b => b.disabled = true);
+  toast(readOnly ? '正在刷新状态（只读）…' : '正在执行签到…');
+  try {
+    const q = new URLSearchParams();
+    if (platform) q.set('platform', platform);
+    if (accountId) q.set('account_id', accountId);
+    if (readOnly) q.set('readonly', '1');
+    const data = await apiMutate('api/run?' + q.toString());
+    STATE = data.state;
+    render();
+    toast(readOnly ? '状态刷新完成' : '签到执行完成');
+  } catch (e) {
+    toast('执行失败: ' + e.message, true);
+  } finally {
+    btns.forEach(b => b.disabled = false);
+  }
+}
+
+function getFieldVal(id) {
+  const el = document.getElementById(id);
+  if (!el) return undefined;
+  return el.type === 'checkbox' ? el.checked : el.value;
+}
+
+function collectSettings() {
+  const s = JSON.parse(JSON.stringify(STATE.settings));
+  // Schedule
+  const setIf = (id, fn) => { const v = getFieldVal(id); if (v !== undefined) fn(v); };
+  setIf('sch_enabled', v => s.schedule.enabled = v);
+  setIf('sch_hours', v => s.schedule.hours = v.split(',').map(x => parseInt(x.trim(), 10)).filter(x => !isNaN(x) && x >= 0 && x <= 23));
+  setIf('sch_minutes', v => s.schedule.minutes = v.split(',').map(x => parseInt(x.trim(), 10)).filter(x => !isNaN(x) && x >= 0 && x <= 59));
+  setIf('sch_jitter', v => s.schedule.jitter_minutes = parseInt(v, 10) || 0);
+  setIf('sch_conc', v => s.schedule.concurrency = parseInt(v, 10) || 3);
+  setIf('sch_proxy_mode', v => s.schedule.proxy_mode = v);
+  setIf('sch_proxy', v => s.schedule.proxy_url = v.trim());
+  setIf('sch_refresh', v => s.schedule.allow_token_refresh = v);
+  setIf('sch_startup', v => s.schedule.readonly_on_startup = v);
+  setIf('sch_warn_days', v => s.schedule.expiry_warn_days = parseInt(v, 10) || 7);
+
+  // WorkBuddy
+  ['enabled','cn_checkin','cn_activity_report','cn_growth_tasks','cn_travel','cn_blindbox','cn_lottery','cn_redeem','cn_gifts_comp','cn_makeup_cards','intl_checkin','intl_activity','intl_readonly_tasks','intl_credit_delta'].forEach(k => setIf('wb_' + k, v => s.workbuddy[k] = v));
+  // Trae
+  ['enabled','checkin_enabled','circuit_breaker','readback_verify','monitor_credits'].forEach(k => setIf('tr_' + k, v => s.trae[k] = v));
+  setIf('tr_cd', v => s.trae.cooldown_min = parseInt(v, 10) || 55);
+  setIf('tr_pcd', v => s.trae.peak_cooldown_min = parseInt(v, 10) || 12);
+  setIf('tr_ph', v => s.trae.peak_hours = v.split(',').map(x => parseInt(x.trim(), 10)).filter(x => !isNaN(x)));
+  // Qoder
+  ['enabled','daily_claim','pro_upgrade','campaign_tasks','legacy_checkin','monitor_quota','cn_minimal_fallback'].forEach(k => setIf('qd_' + k, v => s.qoder[k] = v));
+  // DoubaoWork
+  ['enabled','http_checkin_enabled','send_agw_param','tasks_enabled','select_work_fields'].forEach(k => setIf('db_' + k, v => s.doubaowork[k] = v));
+  setIf('db_group', v => s.doubaowork.campaign_group = v.trim());
+  setIf('db_hook', v => s.doubaowork.browser_webhook_url = v.trim());
+  // QwenWork
+  ['enabled','monitor_quota'].forEach(k => setIf('qw_' + k, v => s.qwenwork[k] = v));
+  // Notify
+  setIf('nt_enabled', v => s.notify.enabled = v);
+  setIf('nt_mode', v => s.notify.mode = v);
+  ['pushplus_token','bark_url','wxpusher_app_token','wxpusher_uid','serverchan_key','wecom_webhook','qywx_am','dingtalk_webhook','feishu_webhook','feishu_secret','telegram_bot_token','telegram_chat_id'].forEach(k => setIf('nt_' + k, v => s.notify[k] = v.trim()));
+  return s;
+}
+
+async function saveAllSettings() {
+  try {
+    const payload = b64url(JSON.stringify(collectSettings()));
+    const data = await apiMutate('api/settings/save?payload=' + payload);
+    STATE = data.state;
+    render();
+    toast('配置已保存并立即生效');
+  } catch (e) {
+    toast('保存失败: ' + e.message, true);
+  }
+}
+
+async function testNotify() {
+  try {
+    await apiMutate('api/notify/test');
+    toast('测试推送已发送');
+  } catch (e) {
+    toast('推送失败: ' + e.message, true);
+  }
+}
+
+function renderPlatformConfig(p) {
+  const s = STATE.settings;
+  if (p === 'workbuddy') {
+    const w = s.workbuddy;
+    return `<div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="wb_enabled" ${w.enabled?'checked':''}/>启用 WorkBuddy</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_checkin" ${w.cn_checkin?'checked':''}/>国内版每日签到</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_activity_report" ${w.cn_activity_report?'checked':''}/>国内版活跃上报</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_growth_tasks" ${w.cn_growth_tasks?'checked':''}/>成长任务自动接取/领奖</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_travel" ${w.cn_travel?'checked':''}/>宠物旅行(领奖+出发)</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_blindbox" ${w.cn_blindbox?'checked':''}/>盲盒自动开启</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_lottery" ${w.cn_lottery?'checked':''}/>抽奖自动抽完</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_redeem" ${w.cn_redeem?'checked':''}/>连登兑换(7/14/28d)</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_gifts_comp" ${w.cn_gifts_comp?'checked':''}/>新手礼包/补偿领取</label>
+      <label class="chk"><input type="checkbox" id="wb_cn_makeup_cards" ${w.cn_makeup_cards?'checked':''}/>自动用补签卡(谨慎)</label>
+      <label class="chk"><input type="checkbox" id="wb_intl_checkin" ${w.intl_checkin?'checked':''}/>国际版每日签到</label>
+      <label class="chk"><input type="checkbox" id="wb_intl_activity" ${w.intl_activity?'checked':''}/>国际版活跃上报</label>
+      <label class="chk"><input type="checkbox" id="wb_intl_readonly_tasks" ${w.intl_readonly_tasks?'checked':''}/>国际版只读任务状态</label>
+      <label class="chk"><input type="checkbox" id="wb_intl_credit_delta" ${w.intl_credit_delta?'checked':''}/>国际版积分变化对比</label>
+    </div>`;
+  }
+  if (p === 'trae') {
+    const t = s.trae;
+    return `<div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="tr_enabled" ${t.enabled?'checked':''}/>启用 Trae</label>
+      <label class="chk"><input type="checkbox" id="tr_checkin_enabled" ${t.checkin_enabled?'checked':''}/>执行每日签到</label>
+      <label class="chk"><input type="checkbox" id="tr_readback_verify" ${t.readback_verify?'checked':''}/>领取后回读确认</label>
+      <label class="chk"><input type="checkbox" id="tr_monitor_credits" ${t.monitor_credits?'checked':''}/>监控积分包余额/到期</label>
+      <label class="chk"><input type="checkbox" id="tr_circuit_breaker" ${t.circuit_breaker?'checked':''}/>9074 全局熔断</label>
+      <label class="fld">平时冷却(分钟)<input type="number" id="tr_cd" value="${t.cooldown_min}"/></label>
+      <label class="fld">高峰冷却(分钟)<input type="number" id="tr_pcd" value="${t.peak_cooldown_min}"/></label>
+      <label class="fld">高峰小时(逗号分隔)<input type="text" id="tr_ph" value="${esc((t.peak_hours||[]).join(','))}"/></label>
+    </div>`;
+  }
+  if (p === 'qoder') {
+    const q = s.qoder;
+    return `<div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="qd_enabled" ${q.enabled?'checked':''}/>启用 Qoder</label>
+      <label class="chk"><input type="checkbox" id="qd_daily_claim" ${q.daily_claim?'checked':''}/>每日活动领取</label>
+      <label class="chk"><input type="checkbox" id="qd_campaign_tasks" ${q.campaign_tasks?'checked':''}/>其它可领任务活动</label>
+      <label class="chk"><input type="checkbox" id="qd_legacy_checkin" ${q.legacy_checkin?'checked':''}/>兼容旧版签到(未禁用时)</label>
+      <label class="chk"><input type="checkbox" id="qd_pro_upgrade" ${q.pro_upgrade?'checked':''}/>Pro 升级活动领取</label>
+      <label class="chk"><input type="checkbox" id="qd_monitor_quota" ${q.monitor_quota?'checked':''}/>监控配额用量</label>
+      <label class="chk"><input type="checkbox" id="qd_cn_minimal_fallback" ${q.cn_minimal_fallback?'checked':''}/>CN 空表最小头回退</label>
+    </div>`;
+  }
+  if (p === 'doubaowork') {
+    const d = s.doubaowork;
+    return `<div class="banner warn">
+      ⚠️ <strong>重要安全提醒 (710010702)：</strong> 实测表明未签到时纯 HTTP 调用 <code>landing/checkin</code> 拿到 <code>710010702</code>（缺官方页面 SDK 生成的 <code>biz_params</code>）可能<strong>不可逆地消耗当天领取额度</strong>！默认已锁定为<strong>安全只读模式</strong>；如确需自动点击，建议在桌面端运行浏览器脚本并通过下方 Webhook 触发。
+    </div>
+    <div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="db_enabled" ${d.enabled?'checked':''}/>启用豆包状态检查</label>
+      <label class="chk"><input type="checkbox" id="db_http_checkin_enabled" ${d.http_checkin_enabled?'checked':''}/>允许纯 HTTP 签到(危险!)</label>
+      <label class="chk"><input type="checkbox" id="db_send_agw_param" ${d.send_agw_param?'checked':''}/>携带 AgwCommonParam</label>
+      <label class="chk"><input type="checkbox" id="db_tasks_enabled" ${d.tasks_enabled?'checked':''}/>探索任务中心领奖</label>
+      <label class="chk"><input type="checkbox" id="db_select_work_fields" ${d.select_work_fields?'checked':''}/>自动上报工作领域</label>
+      <label class="fld">活动组 Code<input type="text" id="db_group" value="${esc(d.campaign_group)}"/></label>
+      <label class="fld">外部浏览器 Webhook URL (可选)<input type="text" id="db_hook" value="${esc(d.browser_webhook_url||'')}" placeholder="使用下方浏览器插件时留空即可"/></label>
+    </div>
+    <div class="banner info" style="color:var(--text);">
+      <div style="font-size:14px;font-weight:600;margin-bottom:8px;">🧩 推荐：浏览器一键自动签到插件（无需敲命令 / 无需填 Webhook）</div>
+      <div style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <a href="doubao-ext.zip" download="omc-doubao-helper.zip" style="display:inline-block;background:var(--accent);color:#fff;padding:7px 14px;border-radius:8px;text-decoration:none;font-weight:500;font-size:13px;">⬇️ 下载浏览器插件 (ZIP)</a>
+        <button type="button" class="sm" onclick="copyDoubaoBridgeUrl()">📋 复制插件连接地址</button>
+      </div>
+      <div class="muted" style="margin-bottom:8px;word-break:break-all;">连接地址：<code id="dbBridgeUrlBox">${esc(getDoubaoBridgeUrl())}</code></div>
+      <ol style="margin:0;padding-left:20px;font-size:12px;line-height:1.75;color:var(--muted);">
+        <li>下载上面的 ZIP 并<strong>解压到一个固定文件夹</strong>（例如 <code>D:\\omc-doubao-helper</code>）。</li>
+        <li>在 Chrome 或 Edge 地址栏打开 <code>chrome://extensions</code>（或 <code>edge://extensions</code>），右上角开启<strong>「开发者模式」</strong>。</li>
+        <li>点击<strong>「加载已解压的扩展程序」</strong>，选择刚才解压的文件夹。</li>
+        <li>点击浏览器右上角插件图标，<strong>粘贴上面复制的连接地址</strong> → 点击「保存并测试连接」即可（每 30 分钟自动检查一次，未签到时会在后台静默打开豆包活动页并完成签到，成功后自动汇报给 NAS）。</li>
+      </ol>
+      <div class="muted" style="margin-top:6px;">前提：该电脑的浏览器已登录过 <code>www.doubao.com</code>。</div>
+    </div>`;
+  }
+  if (p === 'qwenwork') {
+    const q = s.qwenwork;
+    return `<div class="banner info">
+      ℹ️ 经核验 <code>omc-qwenwork-oauth</code> 与 <code>CreditDaddy</code>（2026-12-28），千问办公个人版（CN / Intl）当前<strong>无公开 HTTP 自动签到接口</strong>。此处仅提供账号套餐、剩余积分、钱包明细与到期预警，请前往桌面端/网页版「任务中心」手动完成任务。
+    </div>
+    <div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="qw_enabled" ${q.enabled?'checked':''}/>启用千问办公监控</label>
+      <label class="chk"><input type="checkbox" id="qw_monitor_quota" ${q.monitor_quota?'checked':''}/>查询积分与钱包到期</label>
+    </div>`;
+  }
+  return '';
+}
+
+function renderPlatformPanel(p, showConfig) {
+  const meta = PLATFORM_META[p];
+  const list = STATE.platforms[p] || [];
+  const isReadOnlyPlatform = (p === 'qwenwork');
+  let html = `<div class="panel"><h2><span>${meta.icon} ${meta.label} <span class="muted">(${list.length} 个账号)</span></span>
+    <span>
+      <button class="sm run-btn" onclick="runAction('${p}','',true)" title="只读刷新本平台账号状态与余额，不发签到请求，不刷新 Token">查状态</button>
+      ${isReadOnlyPlatform ? '' : `<button class="sm primary run-btn" onclick="runAction('${p}','',false)" title="执行本平台账号的签到/领奖流程">执行本平台</button>`}
+    </span></h2>
+    <div class="muted" style="margin-bottom:10px">${meta.desc}</div>`;
+  if (showConfig) html += renderPlatformConfig(p);
+  if (list.length === 0) {
+    html += `<div class="empty">暂未检测到已登录的 ${meta.label} 账号凭据。<br/>请先前往 <strong>Oh-My-CPA (OMC)</strong> 对应插件中完成登录，然后点击「刷新状态」。</div></div>`;
+    return html;
+  }
+  html += `<div class="scroll-x"><table><thead><tr>
+    <th>账号 / 凭据格式</th><th>区域</th><th>状态</th><th>连签 / 奖励</th><th>余额与到期提醒</th><th>详情 / 任务</th><th>操作</th>
+  </tr></thead><tbody>`;
+  for (const a of list) {
+    const det = (a.details || []).map(x => `<li>${esc(x)}</li>`).join('');
+    let tasksHtml = '';
+    if (a.tasks && a.tasks.length) {
+      tasksHtml = `<details class="tasks-mini"><summary>查看任务 / 钱包明细 (${a.tasks.length})</summary><ul class="detail-list">` +
+        a.tasks.map(t => `<li><strong>${esc(t.title)}</strong> [${esc(t.status)}] ${t.progress?esc(t.progress)+' ':''}${t.reward?esc(t.reward)+' ':''}${t.note?'— '+esc(t.note):''}</li>`).join('') +
+        `</ul></details>`;
+    }
+    html += `<tr>
+      <td><strong>${esc(a.name)}</strong>${fmtBadge(a.cred_format)}<div class="muted">${esc(a.file_name)}</div></td>
+      <td><span class="tag">${a.region==='intl'?'国际版':'国内版'}</span></td>
+      <td>${statusBadge(a.status, a.status_text)}${a.error?`<div class="exp-warn" style="color:var(--err)">${esc(a.error)}</div>`:''}</td>
+      <td>${a.streak_days?`连签 ${a.streak_days} 天<br/>`:''}${a.gained_credits?`<span style="color:var(--ok)">+${a.gained_credits}</span>`:(a.daily_credit?`可领 +${a.daily_credit}`:'—')}</td>
+      <td>${esc(a.balance_text||'—')}${a.expiry_warn?`<div class="exp-warn">⚠️ ${esc(a.expiry_warn)}</div>`:''}</td>
+      <td>${det?`<ul class="detail-list">${det}</ul>`:''}${tasksHtml}</td>
+      <td style="white-space:nowrap">
+        <button class="sm run-btn" onclick="runAction('${p}','${esc(a.account_id)}',true)" title="只读查询该账号最新签到状态、余额、到期时间与任务明细，不发签到请求，不刷新 Token">查状态</button>
+        ${isReadOnlyPlatform ? '' : `<button class="sm run-btn" onclick="runAction('${p}','${esc(a.account_id)}',false)" title="立即执行该账号的签到与领奖流程">签到</button>`}
+      </td>
+    </tr>`;
+  }
+  html += `</tbody></table></div></div>`;
+  return html;
+}
+
+function renderSettingsPanel() {
+  const s = STATE.settings;
+  const sch = s.schedule;
+  const n = s.notify;
+  return `<div class="panel"><h2>⏰ 全局定时与运行设置</h2>
+    <div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="sch_enabled" ${sch.enabled?'checked':''}/>启用定时自动签到</label>
+      <label class="chk"><input type="checkbox" id="sch_startup" ${sch.readonly_on_startup?'checked':''}/>启动时只读刷新状态</label>
+      <label class="chk"><input type="checkbox" id="sch_refresh" ${sch.allow_token_refresh?'checked':''}/>允许自动刷新 Token (默认关，保护 OMC 轮换链)</label>
+      <label class="fld">触发小时(逗号分隔，Asia/Shanghai)<input type="text" id="sch_hours" value="${esc((sch.hours||[]).join(','))}"/></label>
+      <label class="fld">对应分钟(逗号分隔)<input type="text" id="sch_minutes" value="${esc((sch.minutes||[]).join(','))}"/></label>
+      <label class="fld">随机抖动(分钟)<input type="number" id="sch_jitter" value="${sch.jitter_minutes}"/></label>
+      <label class="fld">并发数(1-8)<input type="number" id="sch_conc" value="${sch.concurrency}"/></label>
+      <label class="fld">到期预警天数<input type="number" id="sch_warn_days" value="${sch.expiry_warn_days}"/></label>
+      <label class="fld">网络代理模式<select id="sch_proxy_mode">
+        <option value="inherit" ${(sch.proxy_mode||'inherit')==='inherit'?'selected':''}>继承 CPA/OMC 默认代理 (${esc(STATE.inherited_proxy||'无')})</option>
+        <option value="direct" ${sch.proxy_mode==='direct'?'selected':''}>直连（不使用代理）</option>
+        <option value="custom" ${sch.proxy_mode==='custom'?'selected':''}>自定义代理 URL</option>
+      </select></label>
+      <label class="fld">自定义代理 URL (仅自定义模式生效)<input type="text" id="sch_proxy" value="${esc(sch.proxy_url||'')}" placeholder="socks5://127.0.0.1:1080"/></label>
+    </div>
+    <p class="muted">当前实际生效代理：<code>${esc(STATE.effective_proxy||'直连')}</code>（从 CPA <code>requests.proxy-url</code> 自动读取）。状态文件持久化于 <code>/CLIProxyAPI/plugins/.omc-daily-checkin/state.json</code>（不会触发 CPA 凭据文件监听器）。</p>
+  </div>
+  <div class="panel"><h2>🔔 多渠道推送设置</h2>
+    <div class="cfg-grid">
+      <label class="chk"><input type="checkbox" id="nt_enabled" ${n.enabled?'checked':''}/>启用推送通知</label>
+      <label class="fld">推送策略<select id="nt_mode">
+        <option value="change_or_fail" ${n.mode==='change_or_fail'?'selected':''}>有新签到/失败时推送</option>
+        <option value="always" ${n.mode==='always'?'selected':''}>每次执行都推送</option>
+        <option value="fail_only" ${n.mode==='fail_only'?'selected':''}>仅失败/受限时推送</option>
+      </select></label>
+      <label class="fld">PushPlus Token<input type="password" id="nt_pushplus_token" value="${esc(n.pushplus_token||'')}"/></label>
+      <label class="fld">Bark URL<input type="text" id="nt_bark_url" value="${esc(n.bark_url||'')}" placeholder="https://api.day.app/xxx"/></label>
+      <label class="fld">WxPusher AppToken<input type="password" id="nt_wxpusher_app_token" value="${esc(n.wxpusher_app_token||'')}"/></label>
+      <label class="fld">WxPusher UID<input type="text" id="nt_wxpusher_uid" value="${esc(n.wxpusher_uid||'')}"/></label>
+      <label class="fld">Server酱 SendKey<input type="password" id="nt_serverchan_key" value="${esc(n.serverchan_key||'')}"/></label>
+      <label class="fld">企业微信应用消息 QYWX_AM<input type="password" id="nt_qywx_am" value="${esc(n.qywx_am||'')}" placeholder="corpid,corpsecret,touser,agentid[,media_id]"/></label>
+      <label class="fld">企业微信群机器人 Webhook<input type="text" id="nt_wecom_webhook" value="${esc(n.wecom_webhook||'')}"/></label>
+      <label class="fld">钉钉 Webhook<input type="text" id="nt_dingtalk_webhook" value="${esc(n.dingtalk_webhook||'')}"/></label>
+      <label class="fld">飞书 Webhook<input type="text" id="nt_feishu_webhook" value="${esc(n.feishu_webhook||'')}"/></label>
+      <label class="fld">飞书加签 Secret<input type="password" id="nt_feishu_secret" value="${esc(n.feishu_secret||'')}"/></label>
+      <label class="fld">Telegram Bot Token<input type="password" id="nt_telegram_bot_token" value="${esc(n.telegram_bot_token||'')}"/></label>
+      <label class="fld">Telegram Chat ID<input type="text" id="nt_telegram_chat_id" value="${esc(n.telegram_chat_id||'')}"/></label>
+    </div>
+    <button onclick="saveAllSettings()" class="primary">💾 保存全局与推送配置</button>
+    <button onclick="testNotify()">🔔 测试推送</button>
+  </div>`;
+}
+
+function renderHistoryPanel() {
+  const hist = STATE.history || [];
+  if (!hist.length) return `<div class="panel"><div class="empty">暂无执行记录</div></div>`;
+  return `<div class="panel"><h2>📜 最近执行记录 (${hist.length})</h2><div class="scroll-x"><table>
+    <thead><tr><th>时间</th><th>触发</th><th>平台</th><th>账号</th><th>状态</th><th>获得</th><th>详情</th></tr></thead><tbody>` +
+    hist.map(h => `<tr>
+      <td style="white-space:nowrap">${esc(fmtTime(h.time))}</td>
+      <td>${esc(h.trigger)}</td><td>${esc(h.platform)}</td><td>${esc(h.account)}</td>
+      <td>${statusBadge(h.status, h.status)}</td>
+      <td>${h.gained?'+'+h.gained:'—'}</td><td>${esc(h.message)}</td>
+    </tr>`).join('') + `</tbody></table></div></div>`;
+}
+
+function render() {
+  if (!STATE) return;
+  document.getElementById('verTag').textContent = 'v' + STATE.version;
+  document.getElementById('metaLine').textContent =
+    `上次执行: ${fmtTime(STATE.last_run_at)} (${STATE.last_run_mode||'—'}) · 下次定时: ${fmtTime(STATE.next_run_at)} · 当前时间: ${STATE.server_time}`;
+  const c = STATE.counts || {};
+  document.getElementById('statsBar').innerHTML = `
+    <div class="stat"><div class="k">账号总数</div><div class="v">${c.total||0}</div></div>
+    <div class="stat"><div class="k">今日新签到</div><div class="v ok">${c.claimed||0}</div></div>
+    <div class="stat"><div class="k">今日已签到</div><div class="v">${c.already||0}</div></div>
+    <div class="stat"><div class="k">待签到/冷却</div><div class="v warn">${(c.pending||0)+(c.cooldown||0)}</div></div>
+    <div class="stat"><div class="k">安全只读</div><div class="v info">${c.readonly||0}</div></div>
+    <div class="stat"><div class="k">受限/失败</div><div class="v err">${(c.restricted||0)+(c.failed||0)}</div></div>
+  `;
+
+  const tabs = [
+    { id: 'all', label: '📋 全部总览' },
+    ...Object.keys(PLATFORM_META).map(p => ({ id: p, label: PLATFORM_META[p].icon + ' ' + PLATFORM_META[p].label, cnt: (STATE.platforms[p]||[]).length })),
+    { id: 'settings', label: '⚙️ 定时与推送' },
+    { id: 'history', label: '📜 历史日志', cnt: (STATE.history||[]).length },
+  ];
+  document.getElementById('tabsBar').innerHTML = tabs.map(t =>
+    `<div class="tab ${ACTIVE_TAB===t.id?'active':''}" onclick="ACTIVE_TAB='${t.id}';render()">${t.label}${t.cnt!==undefined?`<span class="cnt">${t.cnt}</span>`:''}</div>`
+  ).join('');
+
+  let html = '';
+  if (ACTIVE_TAB === 'all') {
+    for (const p of Object.keys(PLATFORM_META)) html += renderPlatformPanel(p, false);
+  } else if (PLATFORM_META[ACTIVE_TAB]) {
+    html = renderPlatformPanel(ACTIVE_TAB, true) + `<div style="margin-bottom:14px"><button class="primary" onclick="saveAllSettings()">💾 保存 ${PLATFORM_META[ACTIVE_TAB].label} 配置</button></div>`;
+  } else if (ACTIVE_TAB === 'settings') {
+    html = renderSettingsPanel();
+  } else if (ACTIVE_TAB === 'history') {
+    html = renderHistoryPanel();
+  }
+  document.getElementById('content').innerHTML = html;
+}
+
+loadState();
+</script>
+</body>
+</html>

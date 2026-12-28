@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "OMC 豆包工作自动签到助手",
+  "version": "1.3.0",
+  "description": "配合 Oh-My-CPA 每日签到中心使用：同时伪装 HTTP User-Agent 与 JS navigator.userAgent（SamanthaDoubao/2.33.5），在后台静默打开豆包活动页并由页面自身 SDK 完成签到，规避纯 HTTP 710010702 风险。",
+  "permissions": [
+    "alarms",
+    "tabs",
+    "scripting",
+    "storage",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "https://www.doubao.com/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.doubao.com/pc/agent-explore*"
+      ],
+      "js": [
+        "ua_spoof.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "OMC 豆包工作自动签到助手"
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "doubao_ua",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

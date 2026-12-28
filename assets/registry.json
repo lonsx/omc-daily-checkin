@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "omc-daily-checkin",
+      "name": "OMC 每日签到中心",
+      "description": "Multi-platform scheduled auto check-in and quota monitor hub reusing Oh-My-CPA credentials for WorkBuddy (CN/Intl), Trae, Qoder, DoubaoWork (with 710010702 safety guard & browser extension), and QwenWork, with multi-channel notifications including WeCom QYWX_AM.",
+      "author": "lonsx",
+      "version": "0.3.3",
+      "release-tag": "v0.3.3",
+      "repository": "https://github.com/lonsx/omc-daily-checkin",
+      "homepage": "https://github.com/lonsx/omc-daily-checkin",
+      "logo": "https://raw.githubusercontent.com/lonsx/omc-daily-checkin/main/assets/logo.svg",
+      "license": "MIT",
+      "tags": [
+        "Checkin",
+        "Quota",
+        "Automation",
+        "WorkBuddy",
+        "Trae",
+        "Qoder",
+        "DoubaoWork",
+        "QwenWork",
+        "OMC"
+      ],
+      "locales": {
+        "zh-CN": {
+          "description": "复用 Oh-My-CPA 已登录凭据的多平台多账号定时自动签到与额度监控中心。支持 WorkBuddy（国内/国际版，兼容 OMC 与 CodeBuddy Intl 双格式）、Trae、Qoder、豆包工作 DoubaoWork（含 710010702 安全锁与浏览器扩展一键签到）及千问办公 QwenWork（钱包分桶与保活监控），支持企业微信应用消息（QYWX_AM）等多渠道推送。"
+        },
+        "zh-Hant": {
+          "description": "複用 Oh-My-CPA 已登入憑證的多平台多帳號定時自動簽到與額度監控中心，支援 WorkBuddy、Trae、Qoder、豆包工作與千問辦公。"
+        }
+      },
+      "install": {
+        "type": "github-release"
+      }
+    }
+  ]
+}

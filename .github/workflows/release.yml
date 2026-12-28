@@ -1,0 +1,142 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PLUGIN_ID: omc-daily-checkin
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="$(grep -oE 'pluginVersion\s*=\s*"[^"]+"' main.go | head -n1 | cut -d'"' -f2)"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: meta
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-24.04
+            ext: so
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+            ext: so
+          - goos: darwin
+            goarch: amd64
+            runner: macos-15-intel
+            ext: dylib
+          - goos: darwin
+            goarch: arm64
+            runner: macos-latest
+            ext: dylib
+          - goos: windows
+            goarch: amd64
+            runner: windows-latest
+            ext: dll
+          - goos: windows
+            goarch: arm64
+            runner: ubuntu-24.04
+            ext: dll
+            use_zig: true
+            zig_target: aarch64-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - uses: mlugg/setup-zig@v2
+        if: matrix.use_zig == true
+        with:
+          version: 0.14.0
+      - name: Package Doubao browser extension
+        shell: bash
+        run: |
+          python3 -c 'import os,zipfile; d="browser-ext"; z=zipfile.ZipFile("assets/omc-doubao-helper.zip","w",zipfile.ZIP_DEFLATED); [z.write(os.path.join(d,f),arcname=f) for f in sorted(os.listdir(d)) if os.path.isfile(os.path.join(d,f))]; z.close()'
+      - name: Vet
+        shell: bash
+        run: go vet ./...
+      - name: Build native plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          OUT="dist/${PLUGIN_ID}.${{ matrix.ext }}"
+          if [[ "${{ matrix.use_zig }}" == "true" ]]; then
+            export CC="zig cc -target ${{ matrix.zig_target }}"
+            export CXX="zig c++ -target ${{ matrix.zig_target }}"
+          fi
+          CGO_ENABLED=1 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath -buildmode=c-shared -ldflags="-s -w -X main.pluginVersion=${VERSION}" -o "${OUT}" .
+          rm -f "dist/${PLUGIN_ID}.h"
+          ARCHIVE="dist/${PLUGIN_ID}_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
+          python3 -c "import zipfile; z=zipfile.ZipFile('${ARCHIVE}','w',zipfile.ZIP_DEFLATED); z.write('${OUT}', arcname='${PLUGIN_ID}.${{ matrix.ext }}'); z.close()"
+          sha256sum "${ARCHIVE}" | awk '{print $1 "  " "'"$(basename "${ARCHIVE}")"'"}' > "${ARCHIVE}.sha256"
+          rm -f "${OUT}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  release:
+    needs: [meta, build]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Prepare metadata and checksums
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp assets/omc.json "release-assets/${PLUGIN_ID}.omc.json"
+          sha256sum "release-assets/${PLUGIN_ID}.omc.json" | awk '{print $1 "  ${PLUGIN_ID}.omc.json"}' > "release-assets/${PLUGIN_ID}.omc.json.sha256"
+          cp assets/omc-doubao-helper.zip "release-assets/omc-doubao-helper.zip"
+          sha256sum "release-assets/omc-doubao-helper.zip" | awk '{print $1 "  omc-doubao-helper.zip"}' > "release-assets/omc-doubao-helper.zip.sha256"
+          (cd release-assets && sha256sum *.zip *.omc.json > checksums.txt)
+          ls -la release-assets
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', needs.meta.outputs.version) }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "OMC Daily Check-in Hub ${TAG}" \
+              --generate-notes
+          fi

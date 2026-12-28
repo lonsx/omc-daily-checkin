@@ -1,0 +1,10 @@
+build/
+*.so
+*.dylib
+*.dll
+*.h
+*.tmp
+state.json
+.DS_Store
+__pycache__/
+*.pyc
