@@ -51,12 +51,16 @@ jobs:
             ext: so
           - goos: darwin
             goarch: amd64
-            runner: macos-15-intel
+            runner: ubuntu-24.04
             ext: dylib
+            use_zig: true
+            zig_target: x86_64-macos.13.0
           - goos: darwin
             goarch: arm64
-            runner: macos-latest
+            runner: ubuntu-24.04
             ext: dylib
+            use_zig: true
+            zig_target: aarch64-macos.13.0
           - goos: windows
             goarch: amd64
             runner: windows-latest
