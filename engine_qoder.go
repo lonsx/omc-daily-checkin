@@ -178,14 +178,26 @@ func runQoderAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly b
 			exc := asBool(qp["isQuotaExceeded"])
 			ut := asString(qp["userType"])
 			uq := asMap(qp["userQuota"])
-			total, hasTotal := asFloat(uq["total"])
-			rem, hasRem := asFloat(uq["remaining"])
-			used, _ := asFloat(uq["used"])
+			ao := asMap(qp["addOnQuota"])
+			uTotal, hasUTotal := asFloat(uq["total"])
+			uRem, _ := asFloat(uq["remaining"])
+			uUsed, _ := asFloat(uq["used"])
+			aTotal, hasATotal := asFloat(ao["total"])
+			aRem, _ := asFloat(ao["remaining"])
+			aUsed, _ := asFloat(ao["used"])
+			total := uTotal + aTotal
+			rem := uRem + aRem
+			used := uUsed + aUsed
+			hasTotal := hasUTotal || hasATotal
 			var uStr string
-			if hasTotal && total == 0 && (!hasRem || rem == 0) {
+			if hasTotal && total == 0 && rem == 0 {
 				uStr = "免费版基础额度 0 (未获配)"
 			} else if hasTotal && total > 0 {
-				uStr = fmt.Sprintf("余 %s / 总 %s (已用 %s, %.1f%%)", formatFloatCompact(rem), formatFloatCompact(total), formatFloatCompact(used), pct)
+				if aTotal > 0 {
+					uStr = fmt.Sprintf("余 %s / 总 %s (基础 %s + 附加 %s)", formatFloatCompact(rem), formatFloatCompact(total), formatFloatCompact(uRem), formatFloatCompact(aRem))
+				} else {
+					uStr = fmt.Sprintf("余 %s / 总 %s (已用 %s, %.1f%%)", formatFloatCompact(rem), formatFloatCompact(total), formatFloatCompact(used), pct)
+				}
 				if exc || rem <= 0 {
 					uStr += " (已耗尽)"
 				}
@@ -194,6 +206,9 @@ func runQoderAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly b
 				if exc {
 					uStr += " (额度不足)"
 				}
+			}
+			if hasTotal {
+				res.TotalCredits = rem
 			}
 			if ut != "" {
 				uStr = ut + " · " + uStr

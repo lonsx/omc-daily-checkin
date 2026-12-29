@@ -333,7 +333,7 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 	checked := asBool(p["checked_in"]) || asBool(p["did_checked_in"])
 	baseCredit, _ := asFloat(p["credits"])
 	extraCredit, _ := asFloat(p["extra_credits"])
-	// Note: Trae credits pack actually grants `credits` (e.g. 50); `extra_credits` is a conditional bonus field, not guaranteed on ordinary daily check-in.
+	// Note: Trae daily check-in grants `credits` (e.g. 50) for free users; `extra_credits` (e.g. 100) is for paid members.
 	res.DailyCredit = baseCredit
 	res.CheckedIn = checked
 	res.CanCheckIn = enabled && !checked
@@ -353,7 +353,7 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 		res.Status = "already"
 		res.StatusText = "今日已签到"
 		if extraCredit > 0 {
-			res.Details = append(res.Details, fmt.Sprintf("每日签到 +%s (接口另标 extra %s)", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
+			res.Details = append(res.Details, fmt.Sprintf("每日签到 +%s (会员额外 +%s)", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
 		} else {
 			res.Details = append(res.Details, fmt.Sprintf("每日签到 +%s 积分", formatFloatCompact(baseCredit)))
 		}
@@ -364,7 +364,7 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 		res.Status = "pending"
 		res.StatusText = fmt.Sprintf("待签到 (+%s)", formatFloatCompact(res.DailyCredit))
 		if extraCredit > 0 {
-			res.Details = append(res.Details, fmt.Sprintf("可领 +%s (接口另标 extra %s)", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
+			res.Details = append(res.Details, fmt.Sprintf("可领 +%s (会员额外 +%s)", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
 		} else {
 			res.Details = append(res.Details, fmt.Sprintf("可领 +%s 积分", formatFloatCompact(baseCredit)))
 		}
@@ -395,7 +395,7 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 		res.GainedCredits = gained
 		setTraeCooldown(cdKey, 0)
 		if extraCredit > 0 {
-			res.Details = append(res.Details, fmt.Sprintf("签到成功: +%s 积分 (接口另标 extra %s)", formatFloatCompact(gained), formatFloatCompact(extraCredit)))
+			res.Details = append(res.Details, fmt.Sprintf("签到成功: +%s 积分 (会员额外 +%s)", formatFloatCompact(gained), formatFloatCompact(extraCredit)))
 		} else {
 			res.Details = append(res.Details, fmt.Sprintf("签到成功: +%s 积分", formatFloatCompact(gained)))
 		}
