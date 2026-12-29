@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "plugin_id": "omc-daily-checkin",
-  "plugin_version": "0.3.4",
+  "plugin_version": "0.3.5",
   "logo": "https://raw.githubusercontent.com/lonsx/omc-daily-checkin/main/assets/logo.svg",
   "i18n": {
     "description": {

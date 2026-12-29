@@ -14,8 +14,9 @@ const (
 	doubaoV3DetailPath = "/alice/ug/campaign/v3/detail/"
 	doubaoLandingPath  = "/alice/ug/campaign/landing/checkin"
 	doubaoRewardPath   = "/alice/ug/campaign/item/reward/claim/"
-	doubaoEventPath    = "/alice/ug/event/report"
-	doubaoAID          = "497858"
+	doubaoEventPath        = "/alice/ug/event/report"
+	doubaoQuotaSummaryPath = "/alice/commerce/sale/subscription/quota/summary/"
+	doubaoAID              = "497858"
 )
 
 func doubaoQuery(acc *DiscoveredAccount, cfg DoubaoWorkConfig) string {
@@ -50,6 +51,79 @@ func doubaoHeaders(acc *DiscoveredAccount, cfg DoubaoWorkConfig) map[string]stri
 		"User-Agent":   ua,
 		"Agw-Js-Conv":  "str",
 	}
+}
+
+func parseDoubaoNumber(v any) float64 {
+	s := strings.ReplaceAll(strings.TrimSpace(asString(v)), ",", "")
+	if s == "" {
+		f, _ := asFloat(v)
+		return f
+	}
+	f, _ := asFloat(s)
+	return f
+}
+
+func sumDoubaoSectionRemaining(sec map[string]any) float64 {
+	if sec == nil {
+		return 0
+	}
+	total := 0.0
+	for _, grp := range asSlice(sec["window_limit_groups"]) {
+		gm := asMap(grp)
+		if gm == nil {
+			continue
+		}
+		for _, wl := range asSlice(gm["window_limits"]) {
+			wm := asMap(wl)
+			if wm == nil {
+				continue
+			}
+			t := parseDoubaoNumber(wm["total_amount"])
+			u := parseDoubaoNumber(wm["used_amount"])
+			rem := t - u
+			if rem > 0 {
+				total += rem
+			}
+		}
+	}
+	return total
+}
+
+func fetchDoubaoQuotaBalance(client *http.Client, hdr map[string]string, qs string) (string, float64) {
+	st, _, qp, err := doJSONRequest(client, http.MethodPost, doubaoBase+doubaoQuotaSummaryPath+"?"+qs, hdr, map[string]any{
+		"product_line": "membership",
+	})
+	if err != nil || st < 200 || st >= 300 || asInt64(qp["code"]) != 0 {
+		return "", 0
+	}
+	d := asMap(qp["data"])
+	if d == nil {
+		return "", 0
+	}
+	monthly := sumDoubaoSectionRemaining(asMap(d["window_limit_section"]))
+	incentive := sumDoubaoSectionRemaining(asMap(d["incentive_quota_section"]))
+	enterprise := sumDoubaoSectionRemaining(asMap(d["enterprise_window_limit_section"]))
+	rem := parseDoubaoNumber(d["quota_remaining_amount"])
+	if rem == 0 {
+		rem = monthly + incentive + enterprise
+	}
+	if rem <= 0 && monthly <= 0 && incentive <= 0 && enterprise <= 0 {
+		return "", 0
+	}
+	var parts []string
+	if monthly > 0 {
+		parts = append(parts, "月度 "+formatFloatCompact(monthly))
+	}
+	if incentive > 0 {
+		parts = append(parts, "活动 "+formatFloatCompact(incentive))
+	}
+	if enterprise > 0 {
+		parts = append(parts, "企业 "+formatFloatCompact(enterprise))
+	}
+	if len(parts) > 0 {
+		return fmt.Sprintf("余 %s (%s)", formatFloatCompact(rem), strings.Join(parts, " + ")), rem
+	}
+	return fmt.Sprintf("余 %s 额度", formatFloatCompact(rem)), rem
 }
 
 func parseDoubaoClaimError(cp map[string]any, httpStatus int) string {
@@ -187,6 +261,12 @@ func runDoubaoWorkAccount(acc *DiscoveredAccount, settings PluginSettings, readO
 		amt, _ := asFloat(prog["total_amount"])
 		res.TotalCredits = amt
 		res.BalanceText = fmt.Sprintf("探索累计 %s 额度", formatFloatCompact(amt))
+	}
+	if qText, qRem := fetchDoubaoQuotaBalance(client, hdr, qs); qText != "" {
+		res.BalanceText = qText
+		if qRem > 0 {
+			res.TotalCredits = qRem
+		}
 	}
 
 	var dailyTasks []map[string]any

@@ -78,7 +78,7 @@ import (
 const (
 	pluginID                = "omc-daily-checkin"
 	pluginName              = "OMC Daily Check-in Hub"
-	pluginVersion           = "0.3.4"
+	pluginVersion           = "0.3.5"
 	abiVersion              = 1
 	dashboardTokenHeader    = "X-Omc-Checkin-Token"
 	dashboardTokenPlaceholder = "__OMC_CHECKIN_TOKEN__"

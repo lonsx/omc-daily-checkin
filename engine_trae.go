@@ -333,7 +333,8 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 	checked := asBool(p["checked_in"]) || asBool(p["did_checked_in"])
 	baseCredit, _ := asFloat(p["credits"])
 	extraCredit, _ := asFloat(p["extra_credits"])
-	res.DailyCredit = baseCredit + extraCredit
+	// Note: Trae credits pack actually grants `credits` (e.g. 50); `extra_credits` is a conditional bonus field, not guaranteed on ordinary daily check-in.
+	res.DailyCredit = baseCredit
 	res.CheckedIn = checked
 	res.CanCheckIn = enabled && !checked
 
@@ -351,14 +352,22 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 	if checked {
 		res.Status = "already"
 		res.StatusText = "今日已签到"
-		res.Details = append(res.Details, fmt.Sprintf("基础 %s + 额外 %s 积分", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
+		if extraCredit > 0 {
+			res.Details = append(res.Details, fmt.Sprintf("每日签到 +%s (接口另标 extra %s)", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
+		} else {
+			res.Details = append(res.Details, fmt.Sprintf("每日签到 +%s 积分", formatFloatCompact(baseCredit)))
+		}
 		setTraeCooldown(cdKey, 0)
 		return res, false
 	}
 	if readOnly || !cfg.CheckinEnabled {
 		res.Status = "pending"
 		res.StatusText = fmt.Sprintf("待签到 (+%s)", formatFloatCompact(res.DailyCredit))
-		res.Details = append(res.Details, fmt.Sprintf("可领基础 %s + 额外 %s 积分", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
+		if extraCredit > 0 {
+			res.Details = append(res.Details, fmt.Sprintf("可领 +%s (接口另标 extra %s)", formatFloatCompact(baseCredit), formatFloatCompact(extraCredit)))
+		} else {
+			res.Details = append(res.Details, fmt.Sprintf("可领 +%s 积分", formatFloatCompact(baseCredit)))
+		}
 		return res, false
 	}
 
@@ -373,22 +382,23 @@ func runTraeAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly bo
 	ccode := asInt64(cp["code"])
 	cmsg := firstNonEmpty(asString(cp["message"]), asString(cp["msg"]))
 	if cst == 200 && ccode == 0 {
-		gained := res.DailyCredit
+		gained := baseCredit
 		if g, ok := asFloat(cp["credits"]); ok && g > 0 {
 			gained = g
 		}
-		if e, ok := asFloat(cp["extra_credits"]); ok && e > 0 && gained == asFloatVal(cp["credits"]) {
-			gained += e
-		}
 		if gained <= 0 {
-			gained = baseCredit + extraCredit
+			gained = res.DailyCredit
 		}
 		res.Status = "claimed"
 		res.StatusText = "签到成功"
 		res.CheckedIn = true
 		res.GainedCredits = gained
 		setTraeCooldown(cdKey, 0)
-		res.Details = append(res.Details, fmt.Sprintf("签到成功: +%s 积分", formatFloatCompact(gained)))
+		if extraCredit > 0 {
+			res.Details = append(res.Details, fmt.Sprintf("签到成功: +%s 积分 (接口另标 extra %s)", formatFloatCompact(gained), formatFloatCompact(extraCredit)))
+		} else {
+			res.Details = append(res.Details, fmt.Sprintf("签到成功: +%s 积分", formatFloatCompact(gained)))
+		}
 		if cfg.ReadbackVerify {
 			if rst, _, rp, rerr := doJSONRequest(client, http.MethodPost, traeUGHost+traeStatusPath, hdr, map[string]any{}); rerr == nil && rst == 200 && asInt64(rp["code"]) == 0 {
 				if asBool(rp["checked_in"]) || asBool(rp["did_checked_in"]) {
