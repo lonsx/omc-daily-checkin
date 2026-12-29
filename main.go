@@ -78,7 +78,7 @@ import (
 const (
 	pluginID                = "omc-daily-checkin"
 	pluginName              = "OMC Daily Check-in Hub"
-	pluginVersion           = "0.3.3"
+	pluginVersion           = "0.3.4"
 	abiVersion              = 1
 	dashboardTokenHeader    = "X-Omc-Checkin-Token"
 	dashboardTokenPlaceholder = "__OMC_CHECKIN_TOKEN__"
@@ -741,14 +741,22 @@ func handleDoubaoBridge(q url.Values) ([]byte, error) {
 		}
 		res := runDoubaoWorkAccount(dbAcc, s, true)
 		setAccountResult(res)
+		claimableRewards := 0
+		for _, t := range res.Tasks {
+			if (strings.HasPrefix(t.Code, "points_milestone_") && t.Status == "status=2") ||
+				(t.Code == "select_work_fields" && t.Status == "status=1") {
+				claimableRewards++
+			}
+		}
 		return mgmtJSON(http.StatusOK, map[string]any{
-			"ok":               true,
-			"account":          res.Name,
-			"checked_in_today": res.CheckedIn,
-			"need_checkin":     !res.CheckedIn,
-			"daily_credit":     res.DailyCredit,
-			"status":           res.Status,
-			"status_text":      res.StatusText,
+			"ok":                true,
+			"account":           res.Name,
+			"checked_in_today":  res.CheckedIn,
+			"need_checkin":      !res.CheckedIn,
+			"claimable_rewards": claimableRewards,
+			"daily_credit":      res.DailyCredit,
+			"status":            res.Status,
+			"status_text":       res.StatusText,
 		})
 	}
 	if action == "report" {

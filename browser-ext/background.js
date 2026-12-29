@@ -140,6 +140,102 @@ function pageCheckinScript(alreadyWords, clickWords, notLoginWords) {
     }
   };
 
+  const FAIL_TIPS = ['暂不符合领取条件', '系统错误', '请稍后再试', '活动已结束', '请先登录', '立即登录', '操作过于频繁'];
+  const findCardButton = (cardKeywords, btnWords) => {
+    const clickedSet = new Set();
+    const btns = Array.from(document.querySelectorAll('button, [role="button"], a'));
+    const results = [];
+    for (const el of btns) {
+      if (!isVisible(el)) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const t = (el.innerText || '').trim();
+      if (!t || t.length > 16) continue;
+      if (['已领取', '已完成', '已签到', '未达成', '已达标'].some((w) => t.includes(w))) continue;
+      const matchedWord = btnWords.find((w) => t === w || (w.length >= 2 && t.includes(w)));
+      if (!matchedWord) continue;
+      // Walk up a few ancestors to see if this button belongs to a matching card
+      let node = el;
+      let cardMatched = false;
+      for (let d = 0; d < 6 && node && node !== document.body; d++) {
+        const ct = (node.innerText || '').trim();
+        if (ct.length > 0 && ct.length < 180 && cardKeywords.some((k) => ct.includes(k))) {
+          cardMatched = true;
+          break;
+        }
+        node = node.parentElement;
+      }
+      if (!cardMatched || clickedSet.has(el)) continue;
+      clickedSet.add(el);
+      results.push({ el, text: t });
+    }
+    return results;
+  };
+
+  const trySelectWorkFieldModal = async () => {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"], .semi-modal, .arco-modal, [class*="modal"], [class*="dialog"]')).filter(isVisible);
+    if (!dialogs.length) return false;
+    const dlg = dialogs[dialogs.length - 1];
+    const dt = dlg.innerText || '';
+    if (!dt.includes('领域') && !dt.includes('行业') && !dt.includes('职业')) return false;
+    const prefer = ['办公', '职场', '效率', '通用', '行政', '互联网', '产品'];
+    const options = Array.from(dlg.querySelectorAll('button, [role="checkbox"], [role="option"], [role="radio"], label, span, div')).filter((el) => {
+      if (!isVisible(el)) return false;
+      const t = (el.innerText || '').trim();
+      return t.length >= 2 && t.length <= 8 && !['确定', '确认', '提交', '保存', '取消', '关闭', '领取'].some((w) => t.includes(w));
+    });
+    for (const pw of prefer) {
+      const opt = options.find((el) => (el.innerText || '').trim().includes(pw));
+      if (opt) {
+        dispatchRealClick(opt);
+        await sleep(500);
+        break;
+      }
+    }
+    const confirmWords = ['确认并领取', '确定领取', '立即领取', '确认', '确定', '提交', '保存', '完成'];
+    const confirmBtn = Array.from(dlg.querySelectorAll('button, [role="button"]')).find((el) => {
+      if (!isVisible(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const t = (el.innerText || '').trim();
+      return confirmWords.some((w) => t === w || t.includes(w));
+    });
+    if (confirmBtn) {
+      dispatchRealClick(confirmBtn);
+      await sleep(1800);
+      return true;
+    }
+    return false;
+  };
+
+  const claimExtraRewards = async () => {
+    const notes = [];
+    // 1. Milestone rewards (累计获得 / 里程碑 / 额外领)
+    const msBtns = findCardButton(['里程碑', '累计获得', '额外领'], ['立即领取', '点击领取', '领取奖励', '领取']);
+    for (const b of msBtns) {
+      dispatchRealClick(b.el);
+      await sleep(2000);
+      const tip = bodyHas(FAIL_TIPS);
+      if (tip) {
+        notes.push(`里程碑「${b.text}」提示：${tip}`);
+        if (tip.includes('暂不符合领取条件') || tip.includes('过于频繁')) return notes;
+      } else {
+        notes.push(`已点击里程碑「${b.text}」`);
+      }
+    }
+    // 2. Work field reward (工作领域)
+    const wfBtns = findCardButton(['工作领域', '选择你的工作领域'], ['立即领取', '点击领取', '领取奖励', '领取', '去选择', '去完成', '选择']);
+    for (const b of wfBtns) {
+      dispatchRealClick(b.el);
+      await sleep(1500);
+      const modalDone = await trySelectWorkFieldModal();
+      const tip = bodyHas(FAIL_TIPS);
+      if (tip) {
+        notes.push(`工作领域「${b.text}」提示：${tip}`);
+        return notes;
+      }
+      notes.push(modalDone ? `已选择工作领域并确认` : `已点击工作领域「${b.text}」`);
+    }
+    return notes;
+  };
+
   return (async () => {
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
@@ -147,12 +243,14 @@ function pageCheckinScript(alreadyWords, clickWords, notLoginWords) {
       if (bodyHas(['仅支持在豆包电脑版参与', '仅支持豆包电脑版'])) {
         return {
           status: 'restricted',
-          msg: `页面仍提示仅支持电脑版（jsUA含Samantha=${hasUA}；请确认扩展已更新到 v1.2.0）`,
+          msg: `页面仍提示仅支持电脑版（jsUA含Samantha=${hasUA}；请确认扩展已更新到 v1.4.0）`,
         };
       }
       const already = bodyHas(alreadyWords);
       if (already) {
-        return { status: 'already', msg: `页面显示已签到 (${already})` };
+        const extra = await claimExtraRewards();
+        const extraTxt = extra.length ? `；${extra.join('；')}` : '';
+        return { status: 'already', msg: `页面显示已签到 (${already})${extraTxt}` };
       }
       const btn = findButton(clickWords);
       if (btn) {
@@ -161,14 +259,18 @@ function pageCheckinScript(alreadyWords, clickWords, notLoginWords) {
         await sleep(5000);
         const afterAlready = bodyHas(alreadyWords);
         if (afterAlready) {
-          return { status: 'claimed', msg: `已点击 <${tag}>「${btn.text}」，页面确认已签到 (${afterAlready})` };
+          const extra = await claimExtraRewards();
+          const extraTxt = extra.length ? `；${extra.join('；')}` : '';
+          return { status: 'claimed', msg: `已点击 <${tag}>「${btn.text}」，页面确认已签到 (${afterAlready})${extraTxt}` };
         }
-        const failTip = bodyHas(['暂不符合领取条件', '系统错误', '请稍后再试', '活动已结束', '请先登录', '立即登录']);
+        const failTip = bodyHas(FAIL_TIPS);
         if (failTip) {
           return { status: 'restricted', msg: `已点击 <${tag}>「${btn.text}」，但页面提示：${failTip}` };
         }
         const netLog = window.__omcDoubaoLastCheckin ? ` | 接口=${window.__omcDoubaoLastCheckin}` : '';
-        return { status: 'clicked', msg: `已点击 <${tag}>「${btn.text}」${netLog}，等待 NAS 只读回查确认` };
+        const extra = await claimExtraRewards();
+        const extraTxt = extra.length ? `；${extra.join('；')}` : '';
+        return { status: 'clicked', msg: `已点击 <${tag}>「${btn.text}」${netLog}${extraTxt}，等待 NAS 只读回查确认` };
       }
       const nl = bodyHas(notLoginWords);
       if (nl && Date.now() + 10000 > deadline) {

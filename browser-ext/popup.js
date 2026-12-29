@@ -32,7 +32,8 @@ async function load() {
       if (resp && resp.ok && resp.data) {
         if (resp.data.checked_in_today) {
           const creditTxt = resp.data.daily_credit ? ` (+${resp.data.daily_credit} 额度)` : '';
-          setStatus(`<div>状态：<strong class="ok">already / 已完成</strong></div><div>NAS 实时确认：今日已签到${esc(creditTxt)}</div><div style="color:#94a3b8;font-size:11px;margin-top:2px;">账号：${esc(resp.data.account || '')}</div>`);
+          const rwTxt = resp.data.claimable_rewards ? ` · 另有 ${resp.data.claimable_rewards} 项待领/待做奖励` : '';
+          setStatus(`<div>状态：<strong class="ok">already / 已完成</strong></div><div>NAS 实时确认：今日已签到${esc(creditTxt)}${esc(rwTxt)}</div><div style="color:#94a3b8;font-size:11px;margin-top:2px;">账号：${esc(resp.data.account || '')}</div>`);
         } else if (data.lastStatus === 'clicked') {
           setStatus(`<div>状态：<strong class="warn">pending</strong></div><div>已点击，但 NAS 回查暂未显示已签，请稍后再试或到豆包页确认</div>`);
         }

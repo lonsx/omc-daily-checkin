@@ -52,6 +52,26 @@ func doubaoHeaders(acc *DiscoveredAccount, cfg DoubaoWorkConfig) map[string]stri
 	}
 }
 
+func parseDoubaoClaimError(cp map[string]any, httpStatus int) string {
+	if httpStatus < 200 || httpStatus >= 300 {
+		return fmt.Sprintf("HTTP %d", httpStatus)
+	}
+	if code := asInt64(cp["code"]); code != 0 {
+		msg := firstNonEmpty(asString(cp["msg"]), asString(cp["message"]))
+		return firstNonEmpty(msg, fmt.Sprintf("code=%d", code))
+	}
+	if data := asMap(cp["data"]); data != nil {
+		if be := asMap(data["biz_error"]); be != nil {
+			bcode := asInt64(be["code"])
+			bmsg := asString(be["message"])
+			if bcode != 0 || bmsg != "" {
+				return firstNonEmpty(bmsg, fmt.Sprintf("biz_error=%d", bcode))
+			}
+		}
+	}
+	return ""
+}
+
 func doubaoAgwCommonParam(acc *DiscoveredAccount, cfg DoubaoWorkConfig) map[string]any {
 	ver := firstNonEmpty(cfg.ClientVersion, "2.33.5")
 	m := map[string]any{
@@ -215,13 +235,19 @@ func runDoubaoWorkAccount(acc *DiscoveredAccount, settings PluginSettings, readO
 			Reward: asString(m["subtitle"]),
 		})
 		if !readOnly && cfg.TasksEnabled && asInt64(m["task_status"]) == 2 {
-			// Safe milestone claim
+			// Safe milestone claim with biz_error inspection (HTTP 200 + code=0 can still carry data.biz_error!)
 			claimBody := map[string]any{
 				"campaign_group_code": group,
 				"campaign_item_code":  asString(m["campaign_code"]),
 			}
-			if cst, _, cp, cerr := doJSONRequest(client, http.MethodPost, doubaoBase+doubaoRewardPath+"?"+qs, hdr, claimBody); cerr == nil && cst == 200 && asInt64(cp["code"]) == 0 {
-				res.Details = append(res.Details, "里程碑领取成功: "+asString(m["title"]))
+			title := firstNonEmpty(asString(m["title"]), asString(m["campaign_code"]))
+			cst, _, cp, cerr := doJSONRequest(client, http.MethodPost, doubaoBase+doubaoRewardPath+"?"+qs, hdr, claimBody)
+			if cerr != nil {
+				res.Details = append(res.Details, fmt.Sprintf("里程碑领取异常(%s): %s", title, truncate(cerr.Error(), 80)))
+			} else if errMsg := parseDoubaoClaimError(cp, cst); errMsg != "" {
+				res.Details = append(res.Details, fmt.Sprintf("里程碑未领成(%s): %s", title, errMsg))
+			} else {
+				res.Details = append(res.Details, "里程碑领取成功: "+title)
 			}
 		}
 	}
@@ -286,8 +312,14 @@ func runDoubaoWorkAccount(acc *DiscoveredAccount, settings PluginSettings, readO
 					"campaign_group_code": group,
 					"campaign_item_code":  code,
 				}
-				if cst, _, cp, cerr := doJSONRequest(client, http.MethodPost, doubaoBase+doubaoRewardPath+"?"+qs, hdr, claimBody); cerr == nil && cst == 200 && asInt64(cp["code"]) == 0 {
-					res.Details = append(res.Details, "任务领奖成功: "+firstNonEmpty(asString(m["title"]), code))
+				title := firstNonEmpty(asString(m["title"]), code)
+				cst, _, cp, cerr := doJSONRequest(client, http.MethodPost, doubaoBase+doubaoRewardPath+"?"+qs, hdr, claimBody)
+				if cerr != nil {
+					res.Details = append(res.Details, fmt.Sprintf("任务领奖异常(%s): %s", title, truncate(cerr.Error(), 80)))
+				} else if errMsg := parseDoubaoClaimError(cp, cst); errMsg != "" {
+					res.Details = append(res.Details, fmt.Sprintf("任务未领成(%s): %s", title, errMsg))
+				} else {
+					res.Details = append(res.Details, "任务领奖成功: "+title)
 				}
 			}
 		}
