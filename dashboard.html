@@ -109,6 +109,31 @@
   .tasks-mini { margin-top: 5px; font-size: 12px; color: var(--muted); }
   .scroll-x { overflow-x: auto; }
   .muted { color: var(--muted); font-size: 12px; }
+  .hidden { display: none !important; }
+  @keyframes omc-spin { to { transform: rotate(360deg); } }
+  @keyframes omc-flash { 0% { background: rgba(56,189,248,.18); } 100% { background: transparent; } }
+  .spinner {
+    display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor;
+    border-right-color: transparent; border-radius: 50%; vertical-align: -2px;
+    animation: omc-spin .65s linear infinite; margin-right: 4px;
+  }
+  tr.row-busy td { opacity: .72; }
+  tr.row-flash td { animation: omc-flash 1.1s ease-out; }
+  .prog-wrap {
+    display: none; align-items: center; gap: 10px; margin-bottom: 14px;
+    padding: 9px 14px; border-radius: 10px; background: var(--card);
+    border: 1px solid rgba(56,189,248,.4); font-size: 13px;
+  }
+  .prog-wrap.show { display: flex; }
+  .prog-bar {
+    flex: 1; height: 6px; border-radius: 99px; background: var(--card2); overflow: hidden; min-width: 100px;
+  }
+  .prog-fill {
+    height: 100%; width: 0%; background: var(--accent); border-radius: 99px;
+    transition: width .25s ease-out;
+  }
+  .stat .v { transition: color .2s; }
+  .tab { transition: background .15s, border-color .15s, color .15s; user-select: none; }
 </style>
 </head>
 <body>
@@ -130,6 +155,12 @@
   </header>
 
   <div class="stats" id="statsBar"></div>
+  <div class="prog-wrap" id="progWrap">
+    <span class="spinner" style="color:var(--accent)"></span>
+    <span id="progText">准备执行…</span>
+    <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+    <span class="muted" id="progPct">0%</span>
+  </div>
   <div class="tabs" id="tabsBar"></div>
   <div id="content"></div>
 </div>
@@ -139,6 +170,15 @@
 const PAGE_TOKEN = '__OMC_CHECKIN_TOKEN__';
 let STATE = null;
 let ACTIVE_TAB = 'all';
+let DOM_INITIALIZED = false;
+let POLL_TIMER = null;
+let HISTORY_CACHE = null;
+let HISTORY_TOTAL = 0;
+let HISTORY_DIRTY = true;
+let HISTORY_LOADING = false;
+const OPEN_DETAILS = new Set();
+const ROW_SIGS = new Map();
+const BUSY_ACCOUNTS = new Set();
 
 const PLATFORM_META = {
   workbuddy:  { label: 'WorkBuddy', icon: '🟦', desc: '兼容 OMC WorkBuddy OAuth 与 CodeBuddy Intl 凭据格式 · 国内45项自动化/旅行/盲盒/抽奖/兑换 + 国际版每日签到与活跃' },
@@ -221,32 +261,144 @@ async function copyDoubaoBridgeUrl() {
   }
 }
 
-async function loadState() {
+async function loadState(forceRefresh) {
   try {
-    STATE = await apiGet('api/state');
-    render();
+    STATE = await apiGet(forceRefresh ? 'api/state?refresh=1' : 'api/state');
+    if (!DOM_INITIALIZED) {
+      initDashboardDOM();
+      DOM_INITIALIZED = true;
+    } else {
+      syncAllAccountsIncremental();
+    }
+    updateSummaryAndTabs();
+    if (STATE.running && !POLL_TIMER) {
+      startProgressPolling();
+    }
   } catch (e) {
     toast('加载失败: ' + e.message, true);
   }
 }
 
+function setProgressBar(show, text, done, total) {
+  const wrap = document.getElementById('progWrap');
+  if (!wrap) return;
+  if (!show) {
+    wrap.classList.remove('show');
+    return;
+  }
+  wrap.classList.add('show');
+  document.getElementById('progText').textContent = text || '执行中…';
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 8;
+  document.getElementById('progFill').style.width = pct + '%';
+  document.getElementById('progPct').textContent = total > 0 ? `${done}/${total}` : '…';
+}
+
+function setBulkButtonsDisabled(disabled) {
+  document.querySelectorAll('header button, .bulk-btn').forEach(b => {
+    if (b.id === 'btnSave') return;
+    b.disabled = disabled;
+  });
+}
+
+function setAccountRowBusy(accountId, busy, readOnly) {
+  if (busy) BUSY_ACCOUNTS.add(accountId);
+  else BUSY_ACCOUNTS.delete(accountId);
+  document.querySelectorAll(`tr[data-acc="${CSS.escape(accountId)}"]`).forEach(tr => {
+    tr.classList.toggle('row-busy', busy);
+    tr.querySelectorAll('button.row-btn').forEach(btn => {
+      btn.disabled = busy;
+      if (busy) {
+        const isRo = btn.dataset.ro === '1';
+        if (isRo === !!readOnly) {
+          btn.dataset.orig = btn.dataset.orig || btn.innerHTML;
+          btn.innerHTML = `<span class="spinner"></span>${isRo ? '查中' : '签中'}`;
+        }
+      } else if (btn.dataset.orig) {
+        btn.innerHTML = btn.dataset.orig;
+      }
+    });
+  });
+}
+
+function stopProgressPolling() {
+  if (POLL_TIMER) {
+    clearTimeout(POLL_TIMER);
+    POLL_TIMER = null;
+  }
+}
+
+function startProgressPolling(doneToast) {
+  stopProgressPolling();
+  setBulkButtonsDisabled(true);
+  const tick = async () => {
+    try {
+      const next = await apiGet('api/state');
+      STATE = next;
+      const changed = syncAllAccountsIncremental();
+      updateSummaryAndTabs();
+      const pr = next.progress || {};
+      if (next.running) {
+        const modeTxt = pr.readonly ? '只读刷新' : '执行签到';
+        const scopeTxt = pr.platform ? ` (${PLATFORM_META[pr.platform]?.label || pr.platform})` : '';
+        setProgressBar(true, `正在${modeTxt}${scopeTxt}…`, pr.done || 0, pr.total || 0);
+        POLL_TIMER = setTimeout(tick, 700);
+        return;
+      }
+      stopProgressPolling();
+      setProgressBar(false);
+      setBulkButtonsDisabled(false);
+      HISTORY_DIRTY = true;
+      if (ACTIVE_TAB === 'history') loadHistory(100, true);
+      if (doneToast) toast(doneToast + (changed ? `（已更新 ${changed} 项）` : ''));
+    } catch (e) {
+      POLL_TIMER = setTimeout(tick, 1200);
+    }
+  };
+  tick();
+}
+
 async function runAction(platform, accountId, readOnly) {
-  const btns = document.querySelectorAll('header button, .run-btn');
-  btns.forEach(b => b.disabled = true);
-  toast(readOnly ? '正在刷新状态（只读）…' : '正在执行签到…');
+  if (STATE && STATE.running) {
+    toast('已有任务正在执行中，请稍候…', true);
+    return;
+  }
+  const q = new URLSearchParams();
+  if (platform) q.set('platform', platform);
+  if (accountId) q.set('account_id', accountId);
+  if (readOnly) q.set('readonly', '1');
+
+  // Single-account quick action: keep rest of page interactive, only spin that row
+  if (accountId) {
+    setAccountRowBusy(accountId, true, readOnly);
+    try {
+      const data = await apiMutate('api/run?' + q.toString());
+      STATE = data.state;
+      HISTORY_DIRTY = true;
+      syncAllAccountsIncremental();
+      updateSummaryAndTabs();
+      if (ACTIVE_TAB === 'history') loadHistory(100, true);
+      toast(readOnly ? '状态已刷新' : '执行完成');
+    } catch (e) {
+      toast('执行失败: ' + e.message, true);
+    } finally {
+      setAccountRowBusy(accountId, false, readOnly);
+    }
+    return;
+  }
+
+  // Bulk / platform action: async with live incremental progress updates
+  q.set('async', '1');
+  setBulkButtonsDisabled(true);
+  setProgressBar(true, readOnly ? '正在启动只读刷新…' : '正在启动签到任务…', 0, 0);
   try {
-    const q = new URLSearchParams();
-    if (platform) q.set('platform', platform);
-    if (accountId) q.set('account_id', accountId);
-    if (readOnly) q.set('readonly', '1');
-    const data = await apiMutate('api/run?' + q.toString());
-    STATE = data.state;
-    render();
-    toast(readOnly ? '状态刷新完成' : '签到执行完成');
+    await apiMutate('api/run?' + q.toString());
+    if (!STATE) STATE = {};
+    STATE.running = true;
+    startProgressPolling(readOnly ? '状态刷新完成' : '签到执行完成');
   } catch (e) {
+    setProgressBar(false);
+    setBulkButtonsDisabled(false);
     toast('执行失败: ' + e.message, true);
-  } finally {
-    btns.forEach(b => b.disabled = false);
   }
 }
 
@@ -294,14 +446,21 @@ function collectSettings() {
 }
 
 async function saveAllSettings() {
+  const btn = document.getElementById('btnSave');
+  if (btn) btn.disabled = true;
   try {
     const payload = b64url(JSON.stringify(collectSettings()));
     const data = await apiMutate('api/settings/save?payload=' + payload);
     STATE = data.state;
-    render();
+    updateSummaryAndTabs();
+    syncAllAccountsIncremental();
+    const effEl = document.getElementById('effectiveProxyTxt');
+    if (effEl) effEl.textContent = STATE.effective_proxy || '直连';
     toast('配置已保存并立即生效');
   } catch (e) {
     toast('保存失败: ' + e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -403,44 +562,91 @@ function renderPlatformConfig(p) {
   return '';
 }
 
-function renderPlatformPanel(p, showConfig) {
+function accountRowSignature(a) {
+  return JSON.stringify([
+    a.status, a.status_text, a.error, a.streak_days, a.gained_credits, a.daily_credit,
+    a.balance_text, a.expiry_warn, a.details, a.tasks, a.cred_format, a.region, a.name
+  ]);
+}
+
+function buildAccountRowHtml(p, a, scope) {
+  const isReadOnlyPlatform = (p === 'qwenwork');
+  const det = (a.details || []).map(x => `<li>${esc(x)}</li>`).join('');
+  let tasksHtml = '';
+  if (a.tasks && a.tasks.length) {
+    const isOpen = OPEN_DETAILS.has(scope + ':' + a.account_id);
+    tasksHtml = `<details class="tasks-mini" ${isOpen ? 'open' : ''} ontoggle="toggleDetail('${esc(scope + ':' + a.account_id)}', this.open)"><summary>查看任务 / 钱包明细 (${a.tasks.length})</summary><ul class="detail-list">` +
+      a.tasks.map(t => `<li><strong>${esc(t.title)}</strong> [${esc(t.status)}] ${t.progress?esc(t.progress)+' ':''}${t.reward?esc(t.reward)+' ':''}${t.note?'— '+esc(t.note):''}</li>`).join('') +
+      `</ul></details>`;
+  }
+  const busy = BUSY_ACCOUNTS.has(a.account_id);
+  return `<tr data-acc="${esc(a.account_id)}" data-scope="${esc(scope)}" class="${busy ? 'row-busy' : ''}">
+    <td><strong>${esc(a.name)}</strong>${fmtBadge(a.cred_format)}<div class="muted">${esc(a.file_name)}</div></td>
+    <td><span class="tag">${a.region==='intl'?'国际版':'国内版'}</span></td>
+    <td>${statusBadge(a.status, a.status_text)}${a.error?`<div class="exp-warn" style="color:var(--err)">${esc(a.error)}</div>`:''}</td>
+    <td>${a.streak_days?`连签 ${a.streak_days} 天<br/>`:''}${a.gained_credits?`<span style="color:var(--ok)">+${a.gained_credits}</span>`:(a.daily_credit?`可领 +${a.daily_credit}`:'—')}</td>
+    <td>${esc(a.balance_text||'—')}${a.expiry_warn?`<div class="exp-warn">⚠️ ${esc(a.expiry_warn)}</div>`:''}</td>
+    <td>${det?`<ul class="detail-list">${det}</ul>`:''}${tasksHtml}</td>
+    <td style="white-space:nowrap">
+      <button class="sm row-btn" data-ro="1" ${busy?'disabled':''} onclick="runAction('${p}','${esc(a.account_id)}',true)" title="只读查询该账号最新签到状态、余额、到期时间与任务明细，不发签到请求，不刷新 Token">${busy?'<span class="spinner"></span>查中':'查状态'}</button>
+      ${isReadOnlyPlatform ? '' : `<button class="sm row-btn" data-ro="0" ${busy?'disabled':''} onclick="runAction('${p}','${esc(a.account_id)}',false)" title="立即执行该账号的签到与领奖流程">签到</button>`}
+    </td>
+  </tr>`;
+}
+
+function toggleDetail(key, open) {
+  if (open) OPEN_DETAILS.add(key);
+  else OPEN_DETAILS.delete(key);
+}
+
+function syncAllAccountsIncremental() {
+  if (!STATE || !STATE.platforms) return 0;
+  let changed = 0;
+  for (const p of Object.keys(PLATFORM_META)) {
+    const list = STATE.platforms[p] || [];
+    for (const a of list) {
+      const sig = accountRowSignature(a);
+      const prev = ROW_SIGS.get(a.account_id);
+      if (prev === sig) continue;
+      ROW_SIGS.set(a.account_id, sig);
+      if (prev !== undefined) changed++;
+      for (const scope of ['all', p]) {
+        const tbody = document.getElementById(`tbody-${scope}-${p}`);
+        if (!tbody) continue;
+        const oldTr = tbody.querySelector(`tr[data-acc="${CSS.escape(a.account_id)}"]`);
+        const tmp = document.createElement('tbody');
+        tmp.innerHTML = buildAccountRowHtml(p, a, scope);
+        const newTr = tmp.firstElementChild;
+        if (prev !== undefined) newTr.classList.add('row-flash');
+        if (oldTr) oldTr.replaceWith(newTr);
+        else tbody.appendChild(newTr);
+      }
+    }
+  }
+  return changed;
+}
+
+function renderPlatformPanel(p, showConfig, scope) {
   const meta = PLATFORM_META[p];
   const list = STATE.platforms[p] || [];
   const isReadOnlyPlatform = (p === 'qwenwork');
-  let html = `<div class="panel"><h2><span>${meta.icon} ${meta.label} <span class="muted">(${list.length} 个账号)</span></span>
+  let html = `<div class="panel"><h2><span>${meta.icon} ${meta.label} <span class="muted" id="pcnt-${scope}-${p}">(${list.length} 个账号)</span></span>
     <span>
-      <button class="sm run-btn" onclick="runAction('${p}','',true)" title="只读刷新本平台账号状态与余额，不发签到请求，不刷新 Token">查状态</button>
-      ${isReadOnlyPlatform ? '' : `<button class="sm primary run-btn" onclick="runAction('${p}','',false)" title="执行本平台账号的签到/领奖流程">执行本平台</button>`}
+      <button class="sm bulk-btn" onclick="runAction('${p}','',true)" title="只读刷新本平台账号状态与余额，不发签到请求，不刷新 Token">查状态</button>
+      ${isReadOnlyPlatform ? '' : `<button class="sm primary bulk-btn" onclick="runAction('${p}','',false)" title="执行本平台账号的签到/领奖流程">执行本平台</button>`}
     </span></h2>
     <div class="muted" style="margin-bottom:10px">${meta.desc}</div>`;
   if (showConfig) html += renderPlatformConfig(p);
   if (list.length === 0) {
-    html += `<div class="empty">暂未检测到已登录的 ${meta.label} 账号凭据。<br/>请先前往 <strong>Oh-My-CPA (OMC)</strong> 对应插件中完成登录，然后点击「刷新状态」。</div></div>`;
+    html += `<div class="empty">暂未检测到已登录的 ${meta.label} 账号凭据。<br/>请先前往 <strong>Oh-My-CPA (OMC)</strong> 对应插件中完成登录，然后点击「仅刷新状态」。</div></div>`;
     return html;
   }
   html += `<div class="scroll-x"><table><thead><tr>
     <th>账号 / 凭据格式</th><th>区域</th><th>状态</th><th>连签 / 奖励</th><th>余额与到期提醒</th><th>详情 / 任务</th><th>操作</th>
-  </tr></thead><tbody>`;
+  </tr></thead><tbody id="tbody-${scope}-${p}">`;
   for (const a of list) {
-    const det = (a.details || []).map(x => `<li>${esc(x)}</li>`).join('');
-    let tasksHtml = '';
-    if (a.tasks && a.tasks.length) {
-      tasksHtml = `<details class="tasks-mini"><summary>查看任务 / 钱包明细 (${a.tasks.length})</summary><ul class="detail-list">` +
-        a.tasks.map(t => `<li><strong>${esc(t.title)}</strong> [${esc(t.status)}] ${t.progress?esc(t.progress)+' ':''}${t.reward?esc(t.reward)+' ':''}${t.note?'— '+esc(t.note):''}</li>`).join('') +
-        `</ul></details>`;
-    }
-    html += `<tr>
-      <td><strong>${esc(a.name)}</strong>${fmtBadge(a.cred_format)}<div class="muted">${esc(a.file_name)}</div></td>
-      <td><span class="tag">${a.region==='intl'?'国际版':'国内版'}</span></td>
-      <td>${statusBadge(a.status, a.status_text)}${a.error?`<div class="exp-warn" style="color:var(--err)">${esc(a.error)}</div>`:''}</td>
-      <td>${a.streak_days?`连签 ${a.streak_days} 天<br/>`:''}${a.gained_credits?`<span style="color:var(--ok)">+${a.gained_credits}</span>`:(a.daily_credit?`可领 +${a.daily_credit}`:'—')}</td>
-      <td>${esc(a.balance_text||'—')}${a.expiry_warn?`<div class="exp-warn">⚠️ ${esc(a.expiry_warn)}</div>`:''}</td>
-      <td>${det?`<ul class="detail-list">${det}</ul>`:''}${tasksHtml}</td>
-      <td style="white-space:nowrap">
-        <button class="sm run-btn" onclick="runAction('${p}','${esc(a.account_id)}',true)" title="只读查询该账号最新签到状态、余额、到期时间与任务明细，不发签到请求，不刷新 Token">查状态</button>
-        ${isReadOnlyPlatform ? '' : `<button class="sm run-btn" onclick="runAction('${p}','${esc(a.account_id)}',false)" title="立即执行该账号的签到与领奖流程">签到</button>`}
-      </td>
-    </tr>`;
+    ROW_SIGS.set(a.account_id, accountRowSignature(a));
+    html += buildAccountRowHtml(p, a, scope);
   }
   html += `</tbody></table></div></div>`;
   return html;
@@ -467,7 +673,7 @@ function renderSettingsPanel() {
       </select></label>
       <label class="fld">自定义代理 URL (仅自定义模式生效)<input type="text" id="sch_proxy" value="${esc(sch.proxy_url||'')}" placeholder="socks5://127.0.0.1:1080"/></label>
     </div>
-    <p class="muted">当前实际生效代理：<code>${esc(STATE.effective_proxy||'直连')}</code>（从 CPA <code>requests.proxy-url</code> 自动读取）。状态文件持久化于 <code>/CLIProxyAPI/plugins/.omc-daily-checkin/state.json</code>（不会触发 CPA 凭据文件监听器）。</p>
+    <p class="muted">当前实际生效代理：<code id="effectiveProxyTxt">${esc(STATE.effective_proxy||'直连')}</code>（从 CPA <code>requests.proxy-url</code> 自动读取）。状态文件持久化于 <code>/CLIProxyAPI/plugins/.omc-daily-checkin/state.json</code>（不会触发 CPA 凭据文件监听器）。</p>
   </div>
   <div class="panel"><h2>🔔 多渠道推送设置</h2>
     <div class="cfg-grid">
@@ -495,10 +701,36 @@ function renderSettingsPanel() {
   </div>`;
 }
 
-function renderHistoryPanel() {
-  const hist = STATE.history || [];
-  if (!hist.length) return `<div class="panel"><div class="empty">暂无执行记录</div></div>`;
-  return `<div class="panel"><h2>📜 最近执行记录 (${hist.length})</h2><div class="scroll-x"><table>
+async function loadHistory(limit = 100, force = false) {
+  const pane = document.getElementById('pane-history');
+  if (!pane) return;
+  if (!force && !HISTORY_DIRTY && HISTORY_CACHE && HISTORY_CACHE.length >= Math.min(limit, HISTORY_TOTAL)) {
+    return;
+  }
+  if (HISTORY_LOADING) return;
+  HISTORY_LOADING = true;
+  if (!HISTORY_CACHE) {
+    pane.innerHTML = `<div class="panel"><div class="empty"><span class="spinner"></span>正在按需加载历史记录…</div></div>`;
+  }
+  try {
+    const data = await apiGet(`api/history?limit=${limit}`);
+    HISTORY_CACHE = data.history || [];
+    HISTORY_TOTAL = data.total ?? HISTORY_CACHE.length;
+    HISTORY_DIRTY = false;
+    pane.innerHTML = renderHistoryPanel(HISTORY_CACHE, HISTORY_TOTAL);
+  } catch (e) {
+    pane.innerHTML = `<div class="panel"><div class="empty" style="color:var(--err)">加载历史记录失败：${esc(e.message)}</div></div>`;
+  } finally {
+    HISTORY_LOADING = false;
+  }
+}
+
+function renderHistoryPanel(hist, total) {
+  if (!hist || !hist.length) return `<div class="panel"><div class="empty">暂无执行记录</div></div>`;
+  const moreBtn = total > hist.length
+    ? `<button class="sm" onclick="loadHistory(${total}, true)">加载全部 (${total})</button>`
+    : `<button class="sm" onclick="loadHistory(${hist.length}, true)">刷新</button>`;
+  return `<div class="panel"><h2><span>📜 最近执行记录 (${hist.length} / ${total})</span>${moreBtn}</h2><div class="scroll-x"><table>
     <thead><tr><th>时间</th><th>触发</th><th>平台</th><th>账号</th><th>状态</th><th>获得</th><th>详情</th></tr></thead><tbody>` +
     hist.map(h => `<tr>
       <td style="white-space:nowrap">${esc(fmtTime(h.time))}</td>
@@ -508,45 +740,81 @@ function renderHistoryPanel() {
     </tr>`).join('') + `</tbody></table></div></div>`;
 }
 
-function render() {
+function switchTab(id) {
+  ACTIVE_TAB = id;
+  document.querySelectorAll('#tabsBar .tab').forEach(el => {
+    el.classList.toggle('active', el.dataset.tab === id);
+  });
+  document.querySelectorAll('#content .tab-pane').forEach(el => {
+    el.classList.toggle('hidden', el.id !== 'pane-' + id);
+  });
+  if (id === 'history') {
+    loadHistory(100, false);
+  }
+}
+
+function updateSummaryAndTabs() {
   if (!STATE) return;
   document.getElementById('verTag').textContent = 'v' + STATE.version;
   document.getElementById('metaLine').textContent =
     `上次执行: ${fmtTime(STATE.last_run_at)} (${STATE.last_run_mode||'—'}) · 下次定时: ${fmtTime(STATE.next_run_at)} · 当前时间: ${STATE.server_time}`;
   const c = STATE.counts || {};
-  document.getElementById('statsBar').innerHTML = `
-    <div class="stat"><div class="k">账号总数</div><div class="v">${c.total||0}</div></div>
-    <div class="stat"><div class="k">今日新签到</div><div class="v ok">${c.claimed||0}</div></div>
-    <div class="stat"><div class="k">今日已签到</div><div class="v">${c.already||0}</div></div>
-    <div class="stat"><div class="k">待签到/冷却</div><div class="v warn">${(c.pending||0)+(c.cooldown||0)}</div></div>
-    <div class="stat"><div class="k">安全只读</div><div class="v info">${c.readonly||0}</div></div>
-    <div class="stat"><div class="k">受限/失败</div><div class="v err">${(c.restricted||0)+(c.failed||0)}</div></div>
-  `;
+  const vals = {
+    total: c.total || 0,
+    claimed: c.claimed || 0,
+    already: c.already || 0,
+    pending: (c.pending || 0) + (c.cooldown || 0),
+    readonly: c.readonly || 0,
+    err: (c.restricted || 0) + (c.failed || 0),
+  };
+  for (const [k, v] of Object.entries(vals)) {
+    const el = document.getElementById('stat-' + k);
+    if (el && el.textContent !== String(v)) el.textContent = String(v);
+  }
+  for (const p of Object.keys(PLATFORM_META)) {
+    const n = (STATE.platforms[p] || []).length;
+    const tcnt = document.getElementById('tcnt-' + p);
+    if (tcnt) tcnt.textContent = n;
+  }
+  const hcnt = document.getElementById('tcnt-history');
+  if (hcnt) hcnt.textContent = STATE.history_count ?? (STATE.history ? STATE.history.length : 0);
+}
 
+function initDashboardDOM() {
+  if (!STATE) return;
+  document.getElementById('statsBar').innerHTML = `
+    <div class="stat"><div class="k">账号总数</div><div class="v" id="stat-total">0</div></div>
+    <div class="stat"><div class="k">今日新签到</div><div class="v ok" id="stat-claimed">0</div></div>
+    <div class="stat"><div class="k">今日已签到</div><div class="v" id="stat-already">0</div></div>
+    <div class="stat"><div class="k">待签到/冷却</div><div class="v warn" id="stat-pending">0</div></div>
+    <div class="stat"><div class="k">安全只读</div><div class="v info" id="stat-readonly">0</div></div>
+    <div class="stat"><div class="k">受限/失败</div><div class="v err" id="stat-err">0</div></div>
+  `;
   const tabs = [
     { id: 'all', label: '📋 全部总览' },
     ...Object.keys(PLATFORM_META).map(p => ({ id: p, label: PLATFORM_META[p].icon + ' ' + PLATFORM_META[p].label, cnt: (STATE.platforms[p]||[]).length })),
     { id: 'settings', label: '⚙️ 定时与推送' },
-    { id: 'history', label: '📜 历史日志', cnt: (STATE.history||[]).length },
+    { id: 'history', label: '📜 历史日志', cnt: STATE.history_count ?? 0 },
   ];
   document.getElementById('tabsBar').innerHTML = tabs.map(t =>
-    `<div class="tab ${ACTIVE_TAB===t.id?'active':''}" onclick="ACTIVE_TAB='${t.id}';render()">${t.label}${t.cnt!==undefined?`<span class="cnt">${t.cnt}</span>`:''}</div>`
+    `<div class="tab ${ACTIVE_TAB===t.id?'active':''}" data-tab="${t.id}" onclick="switchTab('${t.id}')">${t.label}${t.cnt!==undefined?`<span class="cnt" id="tcnt-${t.id}">${t.cnt}</span>`:''}</div>`
   ).join('');
 
-  let html = '';
-  if (ACTIVE_TAB === 'all') {
-    for (const p of Object.keys(PLATFORM_META)) html += renderPlatformPanel(p, false);
-  } else if (PLATFORM_META[ACTIVE_TAB]) {
-    html = renderPlatformPanel(ACTIVE_TAB, true) + `<div style="margin-bottom:14px"><button class="primary" onclick="saveAllSettings()">💾 保存 ${PLATFORM_META[ACTIVE_TAB].label} 配置</button></div>`;
-  } else if (ACTIVE_TAB === 'settings') {
-    html = renderSettingsPanel();
-  } else if (ACTIVE_TAB === 'history') {
-    html = renderHistoryPanel();
+  let panesHtml = `<div class="tab-pane" id="pane-all">` +
+    Object.keys(PLATFORM_META).map(p => renderPlatformPanel(p, false, 'all')).join('') +
+    `</div>`;
+  for (const p of Object.keys(PLATFORM_META)) {
+    panesHtml += `<div class="tab-pane hidden" id="pane-${p}">` +
+      renderPlatformPanel(p, true, p) +
+      `<div style="margin-bottom:14px"><button class="primary" onclick="saveAllSettings()">💾 保存 ${PLATFORM_META[p].label} 配置</button></div></div>`;
   }
-  document.getElementById('content').innerHTML = html;
+  panesHtml += `<div class="tab-pane hidden" id="pane-settings">${renderSettingsPanel()}</div>`;
+  panesHtml += `<div class="tab-pane hidden" id="pane-history"><div class="panel"><div class="empty">切换到此页签时按需加载历史记录</div></div></div>`;
+  document.getElementById('content').innerHTML = panesHtml;
+  switchTab(ACTIVE_TAB);
 }
 
-loadState();
+loadState(false);
 </script>
 </body>
 </html>

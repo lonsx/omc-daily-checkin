@@ -463,6 +463,14 @@ func updateSettings(next PluginSettings) error {
 	return err
 }
 
+func setAccountResultNoSave(res AccountResult) {
+	ensureStateLoaded()
+	stateMu.Lock()
+	res.UpdatedAt = time.Now()
+	appState.Results[res.AccountID] = res
+	stateMu.Unlock()
+}
+
 func setAccountResult(res AccountResult) {
 	ensureStateLoaded()
 	stateMu.Lock()
@@ -473,15 +481,29 @@ func setAccountResult(res AccountResult) {
 }
 
 func appendHistory(entry HistoryEntry) {
+	appendHistoryBatch([]HistoryEntry{entry})
+}
+
+func appendHistoryBatch(entries []HistoryEntry) {
+	if len(entries) == 0 {
+		return
+	}
 	ensureStateLoaded()
 	stateMu.Lock()
-	if entry.Time.IsZero() {
-		entry.Time = time.Now()
+	now := time.Now()
+	// Prepend in reverse so entries[0] ends up at the head or keep chronological order (newest first).
+	for i := range entries {
+		if entries[i].Time.IsZero() {
+			entries[i].Time = now
+		}
 	}
-	appState.History = append([]HistoryEntry{entry}, appState.History...)
-	if len(appState.History) > maxHistoryItems {
-		appState.History = appState.History[:maxHistoryItems]
+	combined := make([]HistoryEntry, 0, len(entries)+len(appState.History))
+	combined = append(combined, entries...)
+	combined = append(combined, appState.History...)
+	if len(combined) > maxHistoryItems {
+		combined = combined[:maxHistoryItems]
 	}
+	appState.History = combined
 	_ = saveStateLocked()
 	stateMu.Unlock()
 }
@@ -580,7 +602,32 @@ func maskedSettings(s PluginSettings) PluginSettings {
 	return s
 }
 
+var (
+	proxyCacheMu  sync.RWMutex
+	proxyCacheVal string
+	proxyCacheAt  time.Time
+)
+
+const proxyCacheTTL = 30 * time.Second
+
 func readCPAProxyURL() string {
+	proxyCacheMu.RLock()
+	if !proxyCacheAt.IsZero() && time.Since(proxyCacheAt) < proxyCacheTTL {
+		val := proxyCacheVal
+		proxyCacheMu.RUnlock()
+		return val
+	}
+	proxyCacheMu.RUnlock()
+
+	val := readCPAProxyURLUncached()
+	proxyCacheMu.Lock()
+	proxyCacheVal = val
+	proxyCacheAt = time.Now()
+	proxyCacheMu.Unlock()
+	return val
+}
+
+func readCPAProxyURLUncached() string {
 	for _, p := range []string{"/CLIProxyAPI/config.yaml", "config.yaml"} {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -609,6 +656,10 @@ func readCPAProxyURL() string {
 }
 
 func effectiveProxyURL(sch ScheduleConfig) string {
+	return effectiveProxyURLWithInherited(sch, "")
+}
+
+func effectiveProxyURLWithInherited(sch ScheduleConfig, inherited string) string {
 	switch strings.ToLower(strings.TrimSpace(sch.ProxyMode)) {
 	case "direct":
 		return ""
@@ -617,6 +668,9 @@ func effectiveProxyURL(sch ScheduleConfig) string {
 	default: // "inherit"
 		if strings.TrimSpace(sch.ProxyURL) != "" {
 			return strings.TrimSpace(sch.ProxyURL)
+		}
+		if inherited != "" {
+			return inherited
 		}
 		return readCPAProxyURL()
 	}

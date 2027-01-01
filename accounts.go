@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 type DiscoveredAccount struct {
@@ -297,6 +299,26 @@ func parseAuthDocument(fileName, filePath, authIndex string, disabled bool, rawB
 	return nil
 }
 
+var (
+	accCacheMu   sync.RWMutex
+	accCacheList []*DiscoveredAccount
+	accCacheAt   time.Time
+)
+
+func discoverAccountsCached(maxAge time.Duration) ([]*DiscoveredAccount, error) {
+	if maxAge > 0 {
+		accCacheMu.RLock()
+		if !accCacheAt.IsZero() && time.Since(accCacheAt) < maxAge {
+			cp := make([]*DiscoveredAccount, len(accCacheList))
+			copy(cp, accCacheList)
+			accCacheMu.RUnlock()
+			return cp, nil
+		}
+		accCacheMu.RUnlock()
+	}
+	return discoverAccounts()
+}
+
 func discoverAccounts() ([]*DiscoveredAccount, error) {
 	seen := map[string]bool{}
 	var out []*DiscoveredAccount
@@ -350,5 +372,10 @@ func discoverAccounts() ([]*DiscoveredAccount, error) {
 		}
 		return out[i].Name < out[j].Name
 	})
+	accCacheMu.Lock()
+	accCacheList = make([]*DiscoveredAccount, len(out))
+	copy(accCacheList, out)
+	accCacheAt = time.Now()
+	accCacheMu.Unlock()
 	return out, nil
 }

@@ -69,6 +69,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,7 +79,7 @@ import (
 const (
 	pluginID                = "omc-daily-checkin"
 	pluginName              = "OMC Daily Check-in Hub"
-	pluginVersion           = "0.3.6"
+	pluginVersion           = "0.3.7"
 	abiVersion              = 1
 	dashboardTokenHeader    = "X-Omc-Checkin-Token"
 	dashboardTokenPlaceholder = "__OMC_CHECKIN_TOKEN__"
@@ -472,8 +473,12 @@ func handleManagementRegister() ([]byte, error) {
 				Description: "Browser extension status polling and check-in result reporting endpoint",
 			},
 			{
+				Path:        "/api/history",
+				Description: "按需懒加载签到执行历史记录",
+			},
+			{
 				Path:        "/api/state",
-				Description: "获取各平台账号、最新签到结果、配置和历史记录",
+				Description: "获取各平台账号、最新签到结果与配置（精简响应，历史记录按需加载）",
 			},
 			{
 				Path:        "/api/run",
@@ -491,23 +496,36 @@ func handleManagementRegister() ([]byte, error) {
 	})
 }
 
-func buildStatePayload() map[string]any {
+func buildStatePayload(includeHistory bool, forceRefresh bool) map[string]any {
 	ensureStateLoaded()
-	accounts, _ := discoverAccounts()
+	var accounts []*DiscoveredAccount
+	if forceRefresh {
+		accounts, _ = discoverAccounts()
+	} else {
+		accounts, _ = discoverAccountsCached(5 * time.Second)
+	}
 
 	stateMu.RLock()
 	resCopy := make(map[string]AccountResult, len(appState.Results))
 	for k, v := range appState.Results {
 		resCopy[k] = v
 	}
-	histCopy := make([]HistoryEntry, len(appState.History))
-	copy(histCopy, appState.History)
-	settingsMasked := maskedSettings(appState.Settings)
+	histCount := len(appState.History)
+	var histCopy []HistoryEntry
+	if includeHistory {
+		histCopy = make([]HistoryEntry, len(appState.History))
+		copy(histCopy, appState.History)
+	}
+	rawSettings := appState.Settings
+	settingsMasked := maskedSettings(rawSettings)
 	lastRunAt := appState.LastRunAt
 	lastRunMode := appState.LastRunMode
 	nextRunAt := appState.NextRunAt
 	pendCount := len(appState.DoubaoPending)
 	stateMu.RUnlock()
+
+	inheritedProxy := readCPAProxyURL()
+	effectiveProxy := effectiveProxyURLWithInherited(rawSettings.Schedule, inheritedProxy)
 
 	type accountView struct {
 		AccountResult
@@ -565,22 +583,27 @@ func buildStatePayload() map[string]any {
 		})
 	}
 
-	return map[string]any{
-		"plugin_id":        pluginID,
-		"version":          pluginVersion,
-		"running":          isRunning.Load(),
-		"server_time":      nowLocal().Format("2006-01-02 15:04:05"),
-		"last_run_at":      lastRunAt,
-		"last_run_mode":    lastRunMode,
-		"next_run_at":      nextRunAt,
-		"doubao_pending":   pendCount,
-		"inherited_proxy":  readCPAProxyURL(),
-		"effective_proxy":  effectiveProxyURL(getSettings().Schedule),
-		"counts":           counts,
-		"platforms":        grouped,
-		"settings":         settingsMasked,
-		"history":          histCopy,
+	payload := map[string]any{
+		"plugin_id":       pluginID,
+		"version":         pluginVersion,
+		"running":         isRunning.Load(),
+		"progress":        getJobProgress(),
+		"server_time":     nowLocal().Format("2006-01-02 15:04:05"),
+		"last_run_at":     lastRunAt,
+		"last_run_mode":   lastRunMode,
+		"next_run_at":     nextRunAt,
+		"doubao_pending":  pendCount,
+		"inherited_proxy": inheritedProxy,
+		"effective_proxy": effectiveProxy,
+		"counts":          counts,
+		"platforms":       grouped,
+		"settings":        settingsMasked,
+		"history_count":   histCount,
 	}
+	if includeHistory {
+		payload["history"] = histCopy
+	}
+	return payload
 }
 
 func decodePayloadParam(req managementRequestEnvelope) ([]byte, error) {
@@ -610,7 +633,14 @@ func handleManagementHandle(raw []byte) ([]byte, error) {
 	q := url.Values(req.Query)
 
 	if strings.HasSuffix(path, "/logo.svg") {
-		return mgmtResp(http.StatusOK, "image/svg+xml; charset=utf-8", pluginLogoSVG)
+		return okResp(managementResponseEnvelope{
+			StatusCode: http.StatusOK,
+			Headers: map[string][]string{
+				"Content-Type":  {"image/svg+xml; charset=utf-8"},
+				"Cache-Control": {"public, max-age=3600"},
+			},
+			Body: pluginLogoSVG,
+		})
 	}
 	if strings.HasSuffix(path, "/omc.json") {
 		return mgmtResp(http.StatusOK, "application/json; charset=utf-8", omcDescriptorJSON)
@@ -647,17 +677,44 @@ func handleManagementHandle(raw []byte) ([]byte, error) {
 
 	switch {
 	case strings.HasSuffix(path, "/api/state"):
-		return mgmtJSON(http.StatusOK, buildStatePayload())
+		includeHist := q.Get("full") == "1" || q.Get("history") == "1"
+		forceRefresh := q.Get("refresh") == "1"
+		return mgmtJSON(http.StatusOK, buildStatePayload(includeHist, forceRefresh))
+
+	case strings.HasSuffix(path, "/api/history"):
+		ensureStateLoaded()
+		limit := maxHistoryItems
+		if lv := strings.TrimSpace(q.Get("limit")); lv != "" {
+			if n, err := strconv.Atoi(lv); err == nil && n > 0 && n < maxHistoryItems {
+				limit = n
+			}
+		}
+		stateMu.RLock()
+		total := len(appState.History)
+		n := total
+		if limit < n {
+			n = limit
+		}
+		histCopy := make([]HistoryEntry, n)
+		copy(histCopy, appState.History[:n])
+		stateMu.RUnlock()
+		return mgmtJSON(http.StatusOK, map[string]any{
+			"ok":      true,
+			"total":   total,
+			"history": histCopy,
+		})
 
 	case strings.HasSuffix(path, "/api/run"):
 		platform := strings.TrimSpace(q.Get("platform"))
 		accountID := strings.TrimSpace(q.Get("account_id"))
 		readOnly := q.Get("readonly") == "1" || q.Get("readonly") == "true"
+		runAsync := q.Get("async") == "1" || q.Get("async") == "true"
 		if body, _ := decodePayloadParam(req); len(body) > 0 {
 			var opts struct {
 				Platform  string `json:"platform"`
 				AccountID string `json:"account_id"`
 				ReadOnly  bool   `json:"readonly"`
+				Async     bool   `json:"async"`
 			}
 			if json.Unmarshal(body, &opts) == nil {
 				if opts.Platform != "" {
@@ -669,7 +726,20 @@ func handleManagementHandle(raw []byte) ([]byte, error) {
 				if opts.ReadOnly {
 					readOnly = true
 				}
+				if opts.Async {
+					runAsync = true
+				}
 			}
+		}
+		if runAsync {
+			if err := startCheckinJobAsync("manual", platform, accountID, readOnly); err != nil {
+				return mgmtJSONErr(http.StatusConflict, "busy", err.Error())
+			}
+			return mgmtJSON(http.StatusOK, map[string]any{
+				"ok":       true,
+				"async":    true,
+				"progress": getJobProgress(),
+			})
 		}
 		results, err := runCheckinJob("manual", platform, accountID, readOnly)
 		if err != nil {
@@ -678,7 +748,7 @@ func handleManagementHandle(raw []byte) ([]byte, error) {
 		return mgmtJSON(http.StatusOK, map[string]any{
 			"ok":      true,
 			"results": results,
-			"state":   buildStatePayload(),
+			"state":   buildStatePayload(false, false),
 		})
 
 	case strings.HasSuffix(path, "/api/settings/save"):
@@ -695,7 +765,7 @@ func handleManagementHandle(raw []byte) ([]byte, error) {
 		}
 		return mgmtJSON(http.StatusOK, map[string]any{
 			"ok":    true,
-			"state": buildStatePayload(),
+			"state": buildStatePayload(false, false),
 		})
 
 	case strings.HasSuffix(path, "/api/doubao/bridge"):

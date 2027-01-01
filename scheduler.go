@@ -15,7 +15,33 @@ var (
 	rescheduleCh  = make(chan struct{}, 1)
 	runMu         sync.Mutex
 	isRunning     atomic.Bool
+	jobDone       atomic.Int32
+	jobTotal      atomic.Int32
+	jobReadOnly   atomic.Bool
+	jobStartedAt  atomic.Int64
+	jobMetaMu     sync.RWMutex
+	jobPlatform   string
+	jobAccountID  string
+	jobTrigger    string
 )
+
+func getJobProgress() map[string]any {
+	jobMetaMu.RLock()
+	pf := jobPlatform
+	aid := jobAccountID
+	trig := jobTrigger
+	jobMetaMu.RUnlock()
+	return map[string]any{
+		"running":    isRunning.Load(),
+		"done":       int(jobDone.Load()),
+		"total":      int(jobTotal.Load()),
+		"readonly":   jobReadOnly.Load(),
+		"platform":   pf,
+		"account_id": aid,
+		"trigger":    trig,
+		"started_at": jobStartedAt.Load(),
+	}
+}
 
 func rescheduleSignal() {
 	select {
@@ -113,16 +139,52 @@ func platformEnabled(settings PluginSettings, platform string) bool {
 	}
 }
 
+func startCheckinJobAsync(trigger, onlyPlatform, onlyAccountID string, readOnly bool) error {
+	if !runMu.TryLock() {
+		return fmt.Errorf("已有签到任务正在执行中，请稍后再试")
+	}
+	isRunning.Store(true)
+	jobDone.Store(0)
+	jobTotal.Store(0)
+	jobReadOnly.Store(readOnly)
+	jobStartedAt.Store(time.Now().UnixMilli())
+	jobMetaMu.Lock()
+	jobPlatform = onlyPlatform
+	jobAccountID = onlyAccountID
+	jobTrigger = trigger
+	jobMetaMu.Unlock()
+	go func() {
+		defer func() {
+			isRunning.Store(false)
+			runMu.Unlock()
+		}()
+		_, _ = runCheckinJobLocked(trigger, onlyPlatform, onlyAccountID, readOnly)
+	}()
+	return nil
+}
+
 func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) ([]AccountResult, error) {
 	if !runMu.TryLock() {
 		return nil, fmt.Errorf("已有签到任务正在执行中，请稍后再试")
 	}
 	isRunning.Store(true)
+	jobDone.Store(0)
+	jobTotal.Store(0)
+	jobReadOnly.Store(readOnly)
+	jobStartedAt.Store(time.Now().UnixMilli())
+	jobMetaMu.Lock()
+	jobPlatform = onlyPlatform
+	jobAccountID = onlyAccountID
+	jobTrigger = trigger
+	jobMetaMu.Unlock()
 	defer func() {
 		isRunning.Store(false)
 		runMu.Unlock()
 	}()
+	return runCheckinJobLocked(trigger, onlyPlatform, onlyAccountID, readOnly)
+}
 
+func runCheckinJobLocked(trigger, onlyPlatform, onlyAccountID string, readOnly bool) ([]AccountResult, error) {
 	settings := getSettings()
 	accounts, err := discoverAccounts()
 	if err != nil {
@@ -143,6 +205,7 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 		targets = append(targets, acc)
 	}
 
+	jobTotal.Store(int32(len(targets)))
 	results := make([]AccountResult, len(targets))
 	conc := settings.Schedule.Concurrency
 	if conc < 1 {
@@ -160,6 +223,7 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer jobDone.Add(1)
 				traeClaimMu.Lock()
 				defer traeClaimMu.Unlock()
 				if traeBreaker.Load() && settings.Trae.CircuitBreaker && !readOnly {
@@ -176,7 +240,7 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 						ReadOnly:   readOnly,
 					}
 					results[i] = r
-					setAccountResult(r)
+					setAccountResultNoSave(r)
 					return
 				}
 				r, hitRate := runTraeAccount(acc, settings, readOnly)
@@ -184,7 +248,7 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 					traeBreaker.Store(true)
 				}
 				results[i] = r
-				setAccountResult(r)
+				setAccountResultNoSave(r)
 				if r.Status == "claimed" {
 					time.Sleep(time.Duration(10+rand.Intn(8)) * time.Second)
 				}
@@ -195,6 +259,7 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer jobDone.Add(1)
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
@@ -212,21 +277,13 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 				return
 			}
 			results[i] = r
-			setAccountResult(r)
+			setAccountResultNoSave(r)
 		}()
 	}
 	wg.Wait()
 
-	stateMu.Lock()
-	appState.LastRunAt = time.Now()
-	if readOnly {
-		appState.LastRunMode = trigger + " (只读)"
-	} else {
-		appState.LastRunMode = trigger
-	}
-	_ = saveStateLocked()
-	stateMu.Unlock()
-
+	var histEntries []HistoryEntry
+	now := time.Now()
 	for _, r := range results {
 		if r.AccountID == "" {
 			continue
@@ -236,8 +293,8 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 			if r.Error != "" {
 				msg += " | " + truncate(r.Error, 80)
 			}
-			appendHistory(HistoryEntry{
-				Time:     time.Now(),
+			histEntries = append(histEntries, HistoryEntry{
+				Time:     now,
 				Trigger:  trigger,
 				Platform: r.Platform,
 				Account:  r.Name,
@@ -247,6 +304,26 @@ func runCheckinJob(trigger, onlyPlatform, onlyAccountID string, readOnly bool) (
 			})
 		}
 	}
+
+	// Single batched state write for all account results + metadata + history
+	stateMu.Lock()
+	appState.LastRunAt = now
+	if readOnly {
+		appState.LastRunMode = trigger + " (只读)"
+	} else {
+		appState.LastRunMode = trigger
+	}
+	if len(histEntries) > 0 {
+		combined := make([]HistoryEntry, 0, len(histEntries)+len(appState.History))
+		combined = append(combined, histEntries...)
+		combined = append(combined, appState.History...)
+		if len(combined) > maxHistoryItems {
+			combined = combined[:maxHistoryItems]
+		}
+		appState.History = combined
+	}
+	_ = saveStateLocked()
+	stateMu.Unlock()
 
 	if !readOnly && settings.Notify.Enabled && len(results) > 0 {
 		title, body, hasChange, hasFail := buildRunReport(trigger, results)
