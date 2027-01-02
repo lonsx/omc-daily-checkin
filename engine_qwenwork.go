@@ -116,6 +116,10 @@ func runQwenWorkAccount(acc *DiscoveredAccount, settings PluginSettings) Account
 		}
 	}
 
-	res.Details = append(res.Details, "注: 当前实测本账号 daily_credits=0，400 积分由月度 100（2027-01-01到期）与长期 300（90天有效期）组成；千问办公暂无公开 HTTP 签到/任务领奖接口。")
+	if planName != "" {
+		res.Details = append(res.Details, fmt.Sprintf("当前套餐: %s · 千问办公暂无公开 HTTP 签到/任务领奖接口。", planName))
+	} else {
+		res.Details = append(res.Details, "注: 千问办公暂无公开 HTTP 签到/任务领奖接口。")
+	}
 	return res
 }

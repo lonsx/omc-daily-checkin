@@ -263,12 +263,14 @@ func runQoderAccount(acc *DiscoveredAccount, settings PluginSettings, readOnly b
 		}
 		isDaily := qoderIsDaily(row)
 		isPro := qoderIsProUpgrade(row)
+		if isDaily && amt > 0 {
+			res.DailyCredit = amt
+		}
 		if isDaily && (asBool(row["claimed"]) || status == "CLAIMED") {
 			alreadyDaily = true
 		}
 		if isDaily && qoderIsClaimable(row) {
 			claimableDaily = true
-			res.DailyCredit = amt
 		}
 		note := ""
 		if !readOnly && id != "" && qoderIsClaimable(row) {

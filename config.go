@@ -213,6 +213,7 @@ type AccountResult struct {
 	CheckedIn     bool             `json:"checked_in"`
 	CanCheckIn    bool             `json:"can_check_in"`
 	GainedCredits float64          `json:"gained_credits,omitempty"`
+	GainedDay     string           `json:"gained_day,omitempty"`
 	DailyCredit   float64          `json:"daily_credit,omitempty"`
 	StreakDays    int64            `json:"streak_days,omitempty"`
 	TotalDays     int64            `json:"total_days,omitempty"`
@@ -463,10 +464,28 @@ func updateSettings(next PluginSettings) error {
 	return err
 }
 
+func mergeTodayRewardLocked(res *AccountResult) {
+	today := todayKey()
+	if res.GainedCredits > 0 {
+		res.GainedDay = today
+		return
+	}
+	if prev, ok := appState.Results[res.AccountID]; ok {
+		if prev.GainedDay == today && prev.GainedCredits > 0 {
+			res.GainedCredits = prev.GainedCredits
+			res.GainedDay = prev.GainedDay
+		} else if res.Status == "already" && prev.GainedCredits > 0 && prev.UpdatedAt.In(loadLocation("Asia/Shanghai")).Format("2006-01-02") == today {
+			res.GainedCredits = prev.GainedCredits
+			res.GainedDay = today
+		}
+	}
+}
+
 func setAccountResultNoSave(res AccountResult) {
 	ensureStateLoaded()
 	stateMu.Lock()
 	res.UpdatedAt = time.Now()
+	mergeTodayRewardLocked(&res)
 	appState.Results[res.AccountID] = res
 	stateMu.Unlock()
 }
@@ -475,6 +494,7 @@ func setAccountResult(res AccountResult) {
 	ensureStateLoaded()
 	stateMu.Lock()
 	res.UpdatedAt = time.Now()
+	mergeTodayRewardLocked(&res)
 	appState.Results[res.AccountID] = res
 	_ = saveStateLocked()
 	stateMu.Unlock()

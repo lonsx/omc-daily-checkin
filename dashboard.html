@@ -580,11 +580,19 @@ function buildAccountRowHtml(p, a, scope) {
       `</ul></details>`;
   }
   const busy = BUSY_ACCOUNTS.has(a.account_id);
+  let rewardHtml = '—';
+  if (a.gained_credits > 0) {
+    rewardHtml = `<span style="color:var(--ok)">今日 +${a.gained_credits}</span>`;
+  } else if (a.status === 'already' && a.daily_credit > 0) {
+    rewardHtml = `<span style="color:var(--ok)">今日 +${a.daily_credit}</span>`;
+  } else if (a.daily_credit > 0) {
+    rewardHtml = `可领 +${a.daily_credit}`;
+  }
   return `<tr data-acc="${esc(a.account_id)}" data-scope="${esc(scope)}" class="${busy ? 'row-busy' : ''}">
     <td><strong>${esc(a.name)}</strong>${fmtBadge(a.cred_format)}<div class="muted">${esc(a.file_name)}</div></td>
     <td><span class="tag">${a.region==='intl'?'国际版':'国内版'}</span></td>
     <td>${statusBadge(a.status, a.status_text)}${a.error?`<div class="exp-warn" style="color:var(--err)">${esc(a.error)}</div>`:''}</td>
-    <td>${a.streak_days?`连签 ${a.streak_days} 天<br/>`:''}${a.gained_credits?`<span style="color:var(--ok)">+${a.gained_credits}</span>`:(a.daily_credit?`可领 +${a.daily_credit}`:'—')}</td>
+    <td>${a.streak_days?`连签 ${a.streak_days} 天<br/>`:''}${rewardHtml}</td>
     <td>${esc(a.balance_text||'—')}${a.expiry_warn?`<div class="exp-warn">⚠️ ${esc(a.expiry_warn)}</div>`:''}</td>
     <td>${det?`<ul class="detail-list">${det}</ul>`:''}${tasksHtml}</td>
     <td style="white-space:nowrap">
