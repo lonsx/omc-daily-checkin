@@ -464,8 +464,14 @@ func updateSettings(next PluginSettings) error {
 	return err
 }
 
+func todayKeyLocked() string {
+	loc := loadLocation(appState.Settings.Schedule.Timezone)
+	return time.Now().In(loc).Format("2006-01-02")
+}
+
 func mergeTodayRewardLocked(res *AccountResult) {
-	today := todayKey()
+	loc := loadLocation(appState.Settings.Schedule.Timezone)
+	today := time.Now().In(loc).Format("2006-01-02")
 	if res.GainedCredits > 0 {
 		res.GainedDay = today
 		return
@@ -474,7 +480,7 @@ func mergeTodayRewardLocked(res *AccountResult) {
 		if prev.GainedDay == today && prev.GainedCredits > 0 {
 			res.GainedCredits = prev.GainedCredits
 			res.GainedDay = prev.GainedDay
-		} else if res.Status == "already" && prev.GainedCredits > 0 && prev.UpdatedAt.In(loadLocation("Asia/Shanghai")).Format("2006-01-02") == today {
+		} else if res.Status == "already" && prev.GainedCredits > 0 && prev.UpdatedAt.In(loc).Format("2006-01-02") == today {
 			res.GainedCredits = prev.GainedCredits
 			res.GainedDay = today
 		}
